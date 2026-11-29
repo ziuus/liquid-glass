@@ -1771,11 +1771,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if style_mode >= 1.5 {
         // ── 2.0: TRUE COLOR LIQUID GLASS ──
         // Optical Snell refraction with crystalline optical clarity, 100% natural contrast, zero milky overlay
-        let text_blur_r = select(30.0, 44.0, effective_light > 0.5);
+        let text_blur_r = select(6.0, 10.0, effective_light > 0.5);
         let cur_radius = select(clamp(params.blur_radius, 0.0, 48.0), text_blur_r, is_liquid_text);
         if cur_radius > 0.5 {
             let frosted_col = sample_frost_blur(uv + off_uv, cur_radius);
-            let blur_mix = select(clamp(cur_radius / 32.0, 0.0, 0.35), 0.92, is_liquid_text);
+            let blur_mix = select(clamp(cur_radius / 32.0, 0.0, 0.35), 0.18, is_liquid_text);
             col = mix(sharp_col, frosted_col, blur_mix);
         } else {
             col = sharp_col;
@@ -1845,25 +1845,25 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             // 3D cylindrical lens profile: convex curvature across the tube
             let cyl_bulge = sqrt(max(0.0, 1.0 - (1.0 - t_depth) * (1.0 - t_depth)));
             
-            // Cylindrical surface diffuse illumination with 360-degree ambient wrap (never pure black in shadow)
-            let cyl_diffuse = (0.24 + 0.76 * pow(light_facing, 1.2)) * cyl_bulge * 0.45 * effective_rim_boost;
+            // Cylindrical surface diffuse illumination (subtle so glass stays transparent, not opaque white)
+            let cyl_diffuse = (0.12 + 0.48 * pow(light_facing, 1.4)) * cyl_bulge * 0.14 * effective_rim_boost;
             
             // Sample wide-aperture wallpaper light: guides nearby vibrant wallpaper photons through the 3D tube
-            let wide_ambient = sample_frost_blur(uv, 48.0);
+            let wide_ambient = sample_frost_blur(uv, 24.0);
             let ambient_photons = max(sharp_col, wide_ambient);
-            let light_guide = ambient_photons * cyl_bulge * 0.55;
+            let light_guide = ambient_photons * cyl_bulge * 0.18;
 
             // Harmonic crystal tint: luminous diamond-cyan [0.92, 0.96, 1.0] blended with ambient background hue
             let ambient_hue = normalize(ambient_photons + vec3<f32>(0.20, 0.28, 0.38));
-            let crystal_tint = mix(vec3<f32>(0.92, 0.96, 1.0), ambient_hue, 0.30);
+            let crystal_tint = mix(vec3<f32>(0.92, 0.96, 1.0), ambient_hue, 0.35);
             
-            // Optical core: luminous transmission adaptive to wallpaper darkness
+            // Optical core: subtle luminous transmission adaptive to wallpaper darkness
             let dark_factor = clamp((0.35 - local_luma) / 0.35, 0.0, 1.0);
-            let crystal_luminance = (0.42 + 0.45 * dark_factor) * effective_rim_boost;
-            let core_glow = pow(cyl_bulge, 1.6) * crystal_luminance;
+            let crystal_luminance = (0.10 + 0.16 * dark_factor) * effective_rim_boost;
+            let core_glow = pow(cyl_bulge, 1.8) * crystal_luminance;
             
-            // Razor crisp 360-degree Fresnel edge ring ensuring full contour legibility against pitch black
-            let fresnel_360 = smoothstep(1.8, 0.0, depth) * (0.60 + 0.40 * light_facing) * effective_rim_boost;
+            // Razor crisp 360-degree Fresnel edge ring ensuring full contour legibility
+            let fresnel_360 = smoothstep(1.8, 0.0, depth) * (0.42 + 0.45 * light_facing) * effective_rim_boost;
             
             // Shadow-side Fresnel grounding
             let shadow_grounding = smoothstep(1.6, 0.0, depth) * pow(shadow_facing, 2.0) * 0.30 * crystal_tint;
