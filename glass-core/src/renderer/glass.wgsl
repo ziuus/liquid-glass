@@ -1770,13 +1770,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     if style_mode >= 1.5 {
         // ── 2.0: TRUE COLOR LIQUID GLASS ──
-        // Optical Snell refraction with adaptive subtle frost on panels so text is legible on any wallpaper
+        // Crystal-clear optical Snell refraction on panels when blur_radius == 0.0
         let text_blur_r = select(6.0, 10.0, effective_light > 0.5);
-        let panel_blur_r = max(params.blur_radius, 14.0);
-        let cur_radius = select(clamp(panel_blur_r, 0.0, 48.0), text_blur_r, is_liquid_text);
+        let cur_radius = select(clamp(params.blur_radius, 0.0, 48.0), text_blur_r, is_liquid_text);
         if cur_radius > 0.5 {
             let frosted_col = sample_frost_blur(uv + off_uv, cur_radius);
-            let blur_mix = select(clamp(cur_radius / 30.0, 0.0, 0.45), 0.14, is_liquid_text);
+            let blur_mix = select(clamp(cur_radius / 26.0, 0.0, 0.65), 0.14, is_liquid_text);
             col = mix(sharp_col, frosted_col, blur_mix);
         } else {
             col = sharp_col;
@@ -1828,8 +1827,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let shadow_factor = select(0.035, 0.065, is_liquid_text);
         let shadow_meniscus = smoothstep(1.8, 0.0, depth) * pow(shadow_facing, 2.0) * shadow_factor * top_flush;
         let glass_grounding = select(0.0, smoothstep(0.0, 4.0, depth) * (0.05 + 0.04 * (depth / 11.0)), is_liquid_text);
-        let raw_light = col + vec3<f32>(lit_highlight) - vec3<f32>(shadow_meniscus + glass_grounding);
-        base_surface = select(mix(raw_light, vec3<f32>(0.96, 0.98, 1.0), 0.24), raw_light, is_liquid_text);
+        base_surface = col + vec3<f32>(lit_highlight) - vec3<f32>(shadow_meniscus + glass_grounding);
     } else {
         // ── DARK / VIBRANT BACKDROP (e.g. Ferns, Retro, Pitch Black): LIT SPECULAR + OPTICAL FROST ──
         // Pure crystal-clear glass with directional angled top-left specular rim (zero full border)
@@ -1872,8 +1870,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             
             inner_luma_core = crystal_tint * (core_glow + cyl_diffuse) + light_guide + vec3<f32>(fresnel_360) + shadow_grounding;
         }
-        let raw_dark = col + glass_sheen + vec3<f32>(dark_spec + dark_rim) + inner_luma_core;
-        base_surface = select(mix(raw_dark, vec3<f32>(0.04, 0.05, 0.08), 0.28), raw_dark, is_liquid_text);
+        base_surface = col + glass_sheen + vec3<f32>(dark_spec + dark_rim) + inner_luma_core;
     }
 
     let app = render_element_appearance(local_px, half_size, params.padding, params.tint.y, params.time, params.tint, effective_light);
