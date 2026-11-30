@@ -1823,10 +1823,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if effective_light > 0.5 {
         // ── LIGHT / WHITE BACKDROP: CRYSTALLINE SPECULAR GLINT + SHADOW-SIDE OPTICAL GROUNDING ──
         // Zero white outline on bottom or sides. Lit side gets clean glint; shadow side gets subtle grounding
-        let lit_highlight = spec_line * 0.30 * effective_rim_boost;
-        let shadow_factor = select(0.035, 0.065, is_liquid_text);
+        let lit_highlight = spec_line * 0.32 * effective_rim_boost;
+        let shadow_factor = select(0.075, 0.145, is_liquid_text);
         let shadow_meniscus = smoothstep(1.8, 0.0, depth) * pow(shadow_facing, 2.0) * shadow_factor * top_flush;
-        let glass_grounding = select(0.0, smoothstep(0.0, 4.0, depth) * (0.05 + 0.04 * (depth / 11.0)), is_liquid_text);
+        let glass_grounding = select(0.0, smoothstep(0.0, 5.0, depth) * (0.08 + 0.05 * (depth / 11.0)), is_liquid_text);
         base_surface = col + vec3<f32>(lit_highlight) - vec3<f32>(shadow_meniscus + glass_grounding);
     } else {
         // ── DARK / VIBRANT BACKDROP (e.g. Ferns, Retro, Pitch Black): LIT SPECULAR + OPTICAL FROST ──
