@@ -22,7 +22,7 @@ pub(crate) fn blend_premul_px(buf: &mut [u8], idx: usize, color: [u8; 4], cov: f
     buf[idx + 3] = (src_a + (buf[idx + 3] as u32 * inv_a + 127) / 255).min(255) as u8;
 }
 
-static GLOBAL_FONT_SCALE: AtomicU32 = AtomicU32::new(1.12f32.to_bits());
+static GLOBAL_FONT_SCALE: AtomicU32 = AtomicU32::new(1.18f32.to_bits());
 
 const FONT_BOLD: &[u8] = include_bytes!("../../assets/fonts/Quicksand-Bold.ttf");
 const FONT_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Quicksand-SemiBold.ttf");
@@ -849,8 +849,8 @@ impl UIFont {
         icon_name: &str,
     ) {
         let s = scale.clamp(0.75, 1.6);
-        let sz = 24.0 * s;
-        let stroke = 1.8 * s;
+        let sz = 23.0 * s;
+        let stroke = 1.75 * s;
         match icon_name {
             "terminal" => icons::draw_vector_icon(
                 buf,
@@ -1217,8 +1217,8 @@ impl UIFont {
         color: [u8; 4],
     ) {
         let alpha = color[3];
-        // Outer body (half_w = 5.5, half_h = 3.5, r = 1.2, stroke = 1.15)
-        let stroke_color = [color[0], color[1], color[2], ((alpha as f32) * 0.80) as u8];
+        // Outer body (half_w = 5.5, half_h = 3.5, r = 1.2, stroke = 1.2)
+        let stroke_color = [color[0], color[1], color[2], ((alpha as f32) * 0.88) as u8];
         Self::draw_rounded_rect_stroke(
             buf,
             width,
@@ -1228,7 +1228,7 @@ impl UIFont {
             5.5,
             3.5,
             1.2,
-            1.15,
+            1.2,
             stroke_color,
         );
         // Positive terminal cap (+ right nipple)
@@ -1318,8 +1318,8 @@ impl UIFont {
             height,
             cx,
             cy,
-            15.0,
-            1.30,
+            15.5,
+            1.15,
             color,
             icons::ICON_CPU,
         );
@@ -1340,8 +1340,8 @@ impl UIFont {
             height,
             cx,
             cy,
-            15.0,
-            1.30,
+            15.5,
+            1.15,
             color,
             icons::ICON_RAM,
         );

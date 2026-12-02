@@ -1882,11 +1882,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if style_mode >= 1.5 {
         // ── 2.0: TRUE COLOR LIQUID GLASS ──
         // Crystal-clear optical Snell refraction on panels when blur_radius == 0.0
-        let text_blur_r = select(6.0, 10.0, effective_light > 0.5);
+        let text_blur_r = select(3.0, 6.0, effective_light > 0.5);
         let cur_radius = select(clamp(params.blur_radius, 0.0, 48.0), text_blur_r, is_liquid_text);
         if cur_radius > 0.5 {
             let frosted_col = sample_frost_blur(uv + off_uv, cur_radius);
-            let blur_mix = select(clamp(cur_radius / 26.0, 0.0, 0.65), 0.14, is_liquid_text);
+            let blur_mix = select(clamp(cur_radius / 26.0, 0.0, 0.65), 0.08, is_liquid_text);
             col = mix(sharp_col, frosted_col, blur_mix);
         } else {
             col = sharp_col;
@@ -1943,44 +1943,42 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     } else {
         // ── DARK / VIBRANT BACKDROP (e.g. Ferns, Retro, Pitch Black): LIT SPECULAR + OPTICAL FROST ──
         // Pure crystal-clear glass with directional angled top-left specular rim (zero full border)
-        let digit_spec_boost = select(1.0, 2.4, is_liquid_text);
+        let digit_spec_boost = select(1.0, 1.85, is_liquid_text);
         let water_caustic = water_edge_caustic * (0.36 + 0.48 * light_facing) * top_flush + water_glint * 0.38;
-        let dark_spec = (spec_line * 0.90 + water_caustic) * digit_spec_boost * effective_rim_boost;
-        let dark_rim = smoothstep(1.8, 0.0, depth) * (0.72 * light_facing + 0.14 * pow(shadow_facing, 2.5)) * top_flush * effective_rim_boost;
+        let dark_spec = (spec_line * 0.78 + water_caustic) * digit_spec_boost * effective_rim_boost;
+        let dark_rim = smoothstep(1.6, 0.0, depth) * (0.58 * light_facing + 0.12 * pow(shadow_facing, 2.5)) * top_flush * effective_rim_boost;
         let glass_sheen = vec3<f32>(0.0);
 
         // Crystalline 3D liquid glass transmission:
-        // Replaces muddy opaque grey wash with vibrant crystal dispersion & cylindrical 3D lens lighting
+        // Pure transparent crystal interior with razor-crisp gleaming Fresnel contour on dark wallpapers
         var inner_luma_core = vec3<f32>(0.0);
         if is_liquid_text {
             let cyl_r = 11.0;
             let t_depth = clamp(-sdf / cyl_r, 0.0, 1.0);
-            // 3D cylindrical lens profile: convex curvature across the tube
             let cyl_bulge = sqrt(max(0.0, 1.0 - (1.0 - t_depth) * (1.0 - t_depth)));
-            
-            // Cylindrical surface diffuse illumination (subtle so glass stays transparent, not opaque white)
-            let cyl_diffuse = (0.12 + 0.48 * pow(light_facing, 1.4)) * cyl_bulge * 0.14 * effective_rim_boost;
-            
-            // Sample wide-aperture wallpaper light: guides nearby vibrant wallpaper photons through the 3D tube
-            let wide_ambient = sample_frost_blur(uv, 24.0);
-            let ambient_photons = max(sharp_col, wide_ambient);
-            let light_guide = ambient_photons * cyl_bulge * 0.18;
 
-            // Harmonic crystal tint: luminous diamond-cyan [0.92, 0.96, 1.0] blended with ambient background hue
+            // Directional top-left glass specular crest (stays transparent rather than milky grey)
+            let cyl_diffuse = (0.02 + 0.22 * pow(light_facing, 2.0)) * cyl_bulge * 0.09 * effective_rim_boost;
+
+            // Subtle ambient photon capture without smudging background detail
+            let wide_ambient = sample_frost_blur(uv, 14.0);
+            let ambient_photons = max(sharp_col, wide_ambient);
+            let light_guide = ambient_photons * cyl_bulge * 0.06;
+
             let ambient_hue = normalize(ambient_photons + vec3<f32>(0.20, 0.28, 0.38));
-            let crystal_tint = mix(vec3<f32>(0.92, 0.96, 1.0), ambient_hue, 0.35);
-            
-            // Optical core: subtle luminous transmission adaptive to wallpaper darkness
+            let crystal_tint = mix(vec3<f32>(0.94, 0.97, 1.0), ambient_hue, 0.30);
+
+            // Feather-light crystal luminance so glass stays transparent over dark greens/blacks
             let dark_factor = clamp((0.35 - local_luma) / 0.35, 0.0, 1.0);
-            let crystal_luminance = (0.10 + 0.16 * dark_factor) * effective_rim_boost;
+            let crystal_luminance = (0.02 + 0.035 * dark_factor) * effective_rim_boost;
             let core_glow = pow(cyl_bulge, 1.8) * crystal_luminance;
-            
-            // Razor crisp 360-degree Fresnel edge ring ensuring full contour legibility
-            let fresnel_360 = smoothstep(1.8, 0.0, depth) * (0.42 + 0.45 * light_facing) * effective_rim_boost;
-            
-            // Shadow-side Fresnel grounding
-            let shadow_grounding = smoothstep(1.6, 0.0, depth) * pow(shadow_facing, 2.0) * 0.30 * crystal_tint;
-            
+
+            // Razor-crisp gleaming Fresnel edge ring for high-contrast silhouette on dark walls
+            let fresnel_360 = smoothstep(1.4, 0.0, depth) * (0.30 + 0.56 * light_facing) * effective_rim_boost;
+
+            // Subtle shadow-side bottom reflection
+            let shadow_grounding = smoothstep(1.3, 0.0, depth) * pow(shadow_facing, 2.2) * 0.18 * crystal_tint;
+
             inner_luma_core = crystal_tint * (core_glow + cyl_diffuse) + light_guide + vec3<f32>(fresnel_360) + shadow_grounding;
         }
         base_surface = col + glass_sheen + vec3<f32>(dark_spec + dark_rim) + inner_luma_core;
@@ -2002,14 +2000,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let pill_fill_target = vec3<f32>(0.96, 0.97, 1.0);
     fin = mix(fin, pill_fill_target, app.pill_mask * 0.88);
 
-    // Low-alpha neutral fill and hairline: white lift on dark, black dip on light (preserves pure backdrop hue)
+    // Low-alpha neutral fill and hairline balanced across linear dark/light overlays
     let fill_target = mix(vec3<f32>(1.0, 1.0, 1.0), vec3<f32>(0.0, 0.0, 0.0), effective_light);
-    let fill_strength = mix(0.12, 0.06, effective_light);
+    let fill_strength = mix(0.035, 0.055, effective_light);
     fin = mix(fin, fill_target, app.fill_mask * fill_strength);
 
     // 1px subtle hairline rim highlight
     let rim_target = mix(vec3<f32>(1.0, 1.0, 1.0), vec3<f32>(0.45, 0.48, 0.55), effective_light);
-    fin = mix(fin, rim_target, app.rim_mask * mix(0.20, 0.14, effective_light));
+    fin = mix(fin, rim_target, app.rim_mask * mix(0.12, 0.13, effective_light));
 
     fin = mix(fin, app.glyph_color, app.glyph_mask);
 

@@ -10,10 +10,10 @@ pub struct Tokens;
 
 impl Tokens {
     // ── Typography Scale ──
-    pub const TYPE_CAPTION: f32 = 11.0;
-    pub const TYPE_BODY_SM: f32 = 13.0;
-    pub const TYPE_BODY: f32 = 15.0;
-    pub const TYPE_TITLE: f32 = 20.0;
+    pub const TYPE_CAPTION: f32 = 11.5;
+    pub const TYPE_BODY_SM: f32 = 13.5;
+    pub const TYPE_BODY: f32 = 15.5;
+    pub const TYPE_TITLE: f32 = 20.5;
     pub const TYPE_CLOCK: f32 = 48.0;
 
     // ── Geometry & Layout ──
