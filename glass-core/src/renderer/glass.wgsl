@@ -1765,17 +1765,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         water_hover_falloff = falloff;
         water_hover_speed = speed;
 
-        let edge_band = smoothstep(bezel * 2.4, 0.0, depth);
+        let edge_band = smoothstep(2.0, 0.0, depth);
         water_grad_bend = dir_pix * falloff * (1.35 + speed * 0.85);
         water_disp_px = -dir_pix * falloff * (28.0 + speed * 16.0);
-        water_edge_caustic = edge_band * falloff * 0.85;
-
-        let w_n3 = normalize(vec3<f32>(water_grad_bend.x, water_grad_bend.y, 1.0));
-        let w_light = normalize(vec3<f32>(-0.35, -0.55, 0.76));
-        let w_half = normalize(w_light + vec3<f32>(0.0, 0.0, 1.0));
-        water_glint = pow(max(dot(w_n3, w_half), 0.0), 26.0)
-            * smoothstep(0.06, 0.55, length(water_grad_bend))
-            * falloff * 0.35;
+        water_edge_caustic = edge_band * falloff * 0.42;
+        water_glint = 0.0;
     }
 
     // Meniscus refraction vector follows the true analytic surface normal + capillary slope
