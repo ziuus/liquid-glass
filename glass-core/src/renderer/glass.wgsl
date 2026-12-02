@@ -1672,10 +1672,32 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let t = clamp(depth / bezel, 0.0, 1.0);       // 0.0 at outer edge, 1.0 where bezel ends
 
     // ════════════════════════════════════════════
-    // 3. PHYSICAL 3D SNELL'S LAW REFRACTION BAND & CAUCHY DISPERSION
+    // 3. PHYSICAL 3D SNELL'S LAW REFRACTION BAND & REAL-TIME CAPILLARY WATER OPTICS
     // ════════════════════════════════════════════
-    // Meniscus refraction vector follows the true analytic surface normal
-    let refract_dir = grad_2d;
+    // Real-time capillary water meniscus & normal deflection around active pointer (no synthetic sine ripples)
+    let ptr_active = params.pointer_pos.x > -0.5 && params.pointer_pos.x < 1.5
+        && params.pointer_pos.y > -0.5 && params.pointer_pos.y < 1.5
+        && !is_liquid_text && style_mode >= 1.5;
+    var water_disp_px = vec2<f32>(0.0);
+    var water_grad_bend = vec2<f32>(0.0);
+    var water_edge_caustic = 0.0;
+    if ptr_active {
+        let ptr_px = params.pointer_pos * params.surface_size;
+        let pix_px = uv * params.surface_size;
+        let to_pix = pix_px - ptr_px;
+        let r2 = dot(to_pix, to_pix);
+        let sigma_d = 74.0;
+        let w_fluid = exp(-r2 / (2.0 * sigma_d * sigma_d));
+        let edge_band = smoothstep(bezel * 1.65, 0.0, depth);
+        let grad_w = -(to_pix / (sigma_d * sigma_d)) * w_fluid;
+        water_grad_bend = grad_w * (44.0 * edge_band + 18.0);
+        water_disp_px = -to_pix * w_fluid * (0.14 + 0.20 * edge_band);
+        water_edge_caustic = w_fluid * smoothstep(2.4, 0.0, depth);
+    }
+
+    // Meniscus refraction vector follows the true analytic surface normal + capillary slope
+    let eff_grad = normalize(grad_2d + water_grad_bend);
+    let refract_dir = eff_grad;
 
     // Zero-slope displacement profile flat at both ends (eliminates slope jump / kink at bezel boundary)
     let lens_profile = 1.0 - smoothstep(0.0, 1.0, t);
@@ -1693,7 +1715,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         dome_disp_px = -dome_norm * (1.0 - r_sq * 0.45) * (min(half_size.x, half_size.y) * dome_curve) * dome_weight;
     }
 
-    let off_px = (refract_dir * (thickness * lens_profile) + dome_disp_px) * top_flush;
+    let off_px = (refract_dir * (thickness * lens_profile) + dome_disp_px + water_disp_px) * top_flush;
     let off_uv = off_px / params.surface_size;
 
     let debug_mode = params._pad.y;
@@ -1711,7 +1733,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Smooth 7-tap spectral Cauchy dispersion: active along the refractive bevel rim
     let rim_factor = smoothstep(bezel * 1.2, 0.0, depth);
-    let disp = clamp(select(0.12, params.dispersion, params.dispersion >= 0.01), 0.08, 0.16) * rim_factor;
+    let disp = clamp(select(0.12, params.dispersion, params.dispersion >= 0.01) + water_edge_caustic * 0.05, 0.08, 0.20) * rim_factor;
     var sharp_col = vec3<f32>(0.0);
     var wsum = vec3<f32>(0.0);
     for (var i = 0; i < 7; i += 1) {
@@ -1799,8 +1821,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // ONLY where the curved 3D surface catches the top-left key light.
     let light_vec_2d = normalize(vec2<f32>(-0.45, -0.65)); // Top-left key light
     let shadow_vec_2d = -light_vec_2d;
-    let light_facing = max(dot(grad_2d, light_vec_2d), 0.0);
-    let shadow_facing = max(dot(grad_2d, shadow_vec_2d), 0.0);
+    let light_facing = max(dot(eff_grad, light_vec_2d), 0.0);
+    let shadow_facing = max(dot(eff_grad, shadow_vec_2d), 0.0);
     let glint_power = pow(light_facing, 2.2); // Smooth directional specular lobe across curved corners
 
     // Razor-thin crystalline specular glint of 1.0px along lit perimeter only (zero artificial corner multiplier)
@@ -1823,7 +1845,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if effective_light > 0.5 {
         // ── LIGHT / WHITE BACKDROP: CRYSTALLINE SPECULAR GLINT + SHADOW-SIDE OPTICAL GROUNDING ──
         // Zero white outline on bottom or sides. Lit side gets clean glint; shadow side gets subtle grounding
-        let lit_highlight = spec_line * 0.32 * effective_rim_boost;
+        let lit_highlight = (spec_line * 0.32 + water_edge_caustic * 0.22) * effective_rim_boost;
         let shadow_factor = select(0.075, 0.145, is_liquid_text);
         let shadow_meniscus = smoothstep(1.8, 0.0, depth) * pow(shadow_facing, 2.0) * shadow_factor * top_flush;
         let glass_grounding = select(0.0, smoothstep(0.0, 5.0, depth) * (0.08 + 0.05 * (depth / 11.0)), is_liquid_text);
@@ -1832,7 +1854,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // ── DARK / VIBRANT BACKDROP (e.g. Ferns, Retro, Pitch Black): LIT SPECULAR + OPTICAL FROST ──
         // Pure crystal-clear glass with directional angled top-left specular rim (zero full border)
         let digit_spec_boost = select(1.0, 2.4, is_liquid_text);
-        let dark_spec = spec_line * 0.90 * digit_spec_boost * effective_rim_boost;
+        let water_caustic = water_edge_caustic * (0.28 + 0.45 * light_facing) * top_flush;
+        let dark_spec = (spec_line * 0.90 + water_caustic) * digit_spec_boost * effective_rim_boost;
         let dark_rim = smoothstep(1.8, 0.0, depth) * (0.72 * light_facing + 0.14 * pow(shadow_facing, 2.5)) * top_flush * effective_rim_boost;
         let glass_sheen = vec3<f32>(0.0);
 
