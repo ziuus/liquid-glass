@@ -1758,23 +1758,24 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let tail_stretch = 1.0 + speed * 2.4 * behind;
         let r_eff = length(vec2<f32>(along / tail_stretch, perp));
 
-        let max_r = 165.0;
+        let max_r = 260.0;
         let u = clamp(1.0 - r_eff / max_r, 0.0, 1.0);
-        let falloff = u * u * u;
+        // Smooth S-curve falloff: broad, clear area coverage that still blends cleanly to 0.0 at max_r
+        let falloff = u * u * (3.0 - 2.0 * u);
         water_hover_falloff = falloff;
         water_hover_speed = speed;
 
-        let edge_band = smoothstep(bezel * 2.2, 0.0, depth);
-        water_grad_bend = dir_pix * falloff * (1.10 + speed * 0.70);
-        water_disp_px = -dir_pix * falloff * (20.0 + speed * 14.0);
-        water_edge_caustic = falloff * (0.45 + speed * 0.25) + edge_band * falloff * 0.85;
+        let edge_band = smoothstep(bezel * 2.4, 0.0, depth);
+        water_grad_bend = dir_pix * falloff * (1.35 + speed * 0.85);
+        water_disp_px = -dir_pix * falloff * (28.0 + speed * 16.0);
+        water_edge_caustic = edge_band * falloff * 0.85;
 
         let w_n3 = normalize(vec3<f32>(water_grad_bend.x, water_grad_bend.y, 1.0));
         let w_light = normalize(vec3<f32>(-0.35, -0.55, 0.76));
         let w_half = normalize(w_light + vec3<f32>(0.0, 0.0, 1.0));
-        water_glint = pow(max(dot(w_n3, w_half), 0.0), 18.0)
-            * smoothstep(0.04, 0.50, length(water_grad_bend))
-            * falloff * 0.75;
+        water_glint = pow(max(dot(w_n3, w_half), 0.0), 26.0)
+            * smoothstep(0.06, 0.55, length(water_grad_bend))
+            * falloff * 0.35;
     }
 
     // Meniscus refraction vector follows the true analytic surface normal + capillary slope
@@ -1927,22 +1928,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if effective_light > 0.5 {
         // ── LIGHT / WHITE BACKDROP: CRYSTALLINE SPECULAR GLINT + SHADOW-SIDE OPTICAL GROUNDING ──
         // Zero white outline on bottom or sides. Lit side gets clean glint; shadow side gets subtle grounding
-        let lit_highlight = (spec_line * 0.32 + water_edge_caustic * 0.28 + water_glint * 0.42) * effective_rim_boost;
+        let lit_highlight = (spec_line * 0.32 + water_edge_caustic * 0.26 + water_glint * 0.28) * effective_rim_boost;
         let shadow_factor = select(0.075, 0.145, is_liquid_text);
         let shadow_meniscus = smoothstep(1.8, 0.0, depth) * pow(shadow_facing, 2.0) * shadow_factor * top_flush;
         let glass_grounding = select(0.0, smoothstep(0.0, 5.0, depth) * (0.08 + 0.05 * (depth / 11.0)), is_liquid_text);
-        let hover_cool_tint = water_hover_falloff * (0.16 + water_hover_speed * 0.10);
-        let tinted_col = mix(col, vec3<f32>(0.72, 0.87, 1.0), hover_cool_tint);
-        base_surface = tinted_col + vec3<f32>(lit_highlight) - vec3<f32>(shadow_meniscus + glass_grounding);
+        let _unused_hover = water_hover_falloff + water_hover_speed;
+        base_surface = col + vec3<f32>(lit_highlight) - vec3<f32>(shadow_meniscus + glass_grounding);
     } else {
         // ── DARK / VIBRANT BACKDROP (e.g. Ferns, Retro, Pitch Black): LIT SPECULAR + OPTICAL FROST ──
         // Pure crystal-clear glass with directional angled top-left specular rim (zero full border)
         let digit_spec_boost = select(1.0, 2.4, is_liquid_text);
-        let water_caustic = water_edge_caustic * (0.36 + 0.48 * light_facing) * top_flush + water_glint * 0.58;
+        let water_caustic = water_edge_caustic * (0.36 + 0.48 * light_facing) * top_flush + water_glint * 0.38;
         let dark_spec = (spec_line * 0.90 + water_caustic) * digit_spec_boost * effective_rim_boost;
         let dark_rim = smoothstep(1.8, 0.0, depth) * (0.72 * light_facing + 0.14 * pow(shadow_facing, 2.5)) * top_flush * effective_rim_boost;
-        let hover_glow = vec3<f32>(0.42, 0.78, 1.0) * (water_hover_falloff * (0.24 + water_hover_speed * 0.14));
-        let glass_sheen = hover_glow;
+        let glass_sheen = vec3<f32>(0.0);
 
         // Crystalline 3D liquid glass transmission:
         // Replaces muddy opaque grey wash with vibrant crystal dispersion & cylindrical 3D lens lighting
