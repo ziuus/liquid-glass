@@ -913,6 +913,94 @@ impl UIFont {
         );
     }
 
+    /// Draw a scaled dock icon (`terminal`, `browser`, `editor`, `folder`, `music`, etc.)
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_dock_icon_scaled(
+        buf: &mut [u8],
+        width: u32,
+        height: u32,
+        cx: f32,
+        cy: f32,
+        scale: f32,
+        color: [u8; 4],
+        icon_name: &str,
+    ) {
+        let s = scale.clamp(0.75, 1.6);
+        let sz = 24.0 * s;
+        let stroke = 1.75 * s;
+        match icon_name {
+            "terminal" => icons::draw_vector_icon(
+                buf,
+                width,
+                height,
+                cx,
+                cy,
+                sz,
+                stroke,
+                color,
+                icons::ICON_TERMINAL,
+            ),
+            "browser" => icons::draw_vector_icon(
+                buf,
+                width,
+                height,
+                cx,
+                cy,
+                sz,
+                stroke,
+                color,
+                icons::ICON_BROWSER,
+            ),
+            "editor" => icons::draw_vector_icon(
+                buf,
+                width,
+                height,
+                cx,
+                cy,
+                sz,
+                stroke,
+                color,
+                icons::ICON_EDITOR,
+            ),
+            "folder" => icons::draw_vector_icon(
+                buf,
+                width,
+                height,
+                cx,
+                cy,
+                sz,
+                stroke,
+                color,
+                icons::ICON_FOLDER,
+            ),
+            "music" => icons::draw_vector_icon(
+                buf,
+                width,
+                height,
+                cx,
+                cy,
+                sz,
+                stroke,
+                color,
+                icons::ICON_MUSIC,
+            ),
+            "check" => Self::draw_check_icon(buf, width, height, cx, cy, color),
+            "settings" => Self::draw_settings_icon(buf, width, height, cx, cy, color),
+            "sync" => Self::draw_sync_icon(buf, width, height, cx, cy, color),
+            _ => icons::draw_vector_icon(
+                buf,
+                width,
+                height,
+                cx,
+                cy,
+                sz,
+                stroke,
+                color,
+                icons::ICON_TERMINAL,
+            ),
+        }
+    }
+
     /// Draw a high-clarity double-beamed music note icon
     pub fn draw_music_icon(
         buf: &mut [u8],
