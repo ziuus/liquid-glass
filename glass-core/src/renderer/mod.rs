@@ -29,6 +29,8 @@ struct GlassUniforms {
     rim_boost: f32,
     inner_glow: f32,
     luminance_threshold: f32,
+    pointer_vel: [f32; 2],
+    _pad2: [f32; 2],
 }
 
 pub struct GlassRenderer {
@@ -50,6 +52,8 @@ pub struct GlassRenderer {
     query_destination_buffer: Option<wgpu::Buffer>,
     frame_count: u32,
     power_save: bool,
+    last_pointer_pos: [f32; 2],
+    pointer_vel: [f32; 2],
 }
 
 impl GlassRenderer {
@@ -379,6 +383,8 @@ impl GlassRenderer {
             query_destination_buffer,
             frame_count: 0,
             power_save: false,
+            last_pointer_pos: [-10.0, -10.0],
+            pointer_vel: [0.0, 0.0],
         })
     }
 
@@ -458,6 +464,29 @@ impl GlassRenderer {
 
         let time = self.start_time.elapsed().as_secs_f32();
 
+        let active_ptr = surfaces
+            .iter()
+            .find(|g| {
+                g.pointer_pos[0] > -0.5
+                    && g.pointer_pos[0] < 1.5
+                    && g.pointer_pos[1] > -0.5
+                    && g.pointer_pos[1] < 1.5
+            })
+            .map(|g| g.pointer_pos);
+        if let Some(p) = active_ptr {
+            if self.last_pointer_pos[0] > -0.5 {
+                let dx = (p[0] - self.last_pointer_pos[0]).clamp(-0.15, 0.15);
+                let dy = (p[1] - self.last_pointer_pos[1]).clamp(-0.15, 0.15);
+                self.pointer_vel[0] = self.pointer_vel[0] * 0.72 + dx * 0.28;
+                self.pointer_vel[1] = self.pointer_vel[1] * 0.72 + dy * 0.28;
+            }
+            self.last_pointer_pos = p;
+        } else {
+            self.pointer_vel[0] *= 0.72;
+            self.pointer_vel[1] *= 0.72;
+            self.last_pointer_pos = [-10.0, -10.0];
+        }
+
         let alignment =
             self.device.limits().min_uniform_buffer_offset_alignment as wgpu::BufferAddress;
         let padded_size = (std::mem::size_of::<GlassUniforms>() as wgpu::BufferAddress + alignment
@@ -526,6 +555,8 @@ impl GlassRenderer {
                 } else {
                     0.35
                 },
+                pointer_vel: self.pointer_vel,
+                _pad2: [0.0, 0.0],
             };
 
             let offset = i as u32 * padded_size as u32;

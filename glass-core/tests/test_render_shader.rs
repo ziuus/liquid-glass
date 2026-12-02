@@ -26,6 +26,8 @@ struct GlassUniforms {
     rim_boost: f32,
     inner_glow: f32,
     luminance_threshold: f32,
+    pointer_vel: [f32; 2],
+    _pad2: [f32; 2],
 }
 
 pub struct RenderTestConfig<'a> {
@@ -201,6 +203,8 @@ async fn run_render(
         rim_boost: 1.0,
         inner_glow: 0.0,
         luminance_threshold: 0.35,
+        pointer_vel: [0.0, 0.0],
+        _pad2: [0.0, 0.0],
     };
 
     let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -478,6 +482,8 @@ async fn run_render_custom(
         rim_boost: 1.0,
         inner_glow: 0.0,
         luminance_threshold: 0.35,
+        pointer_vel: [0.0, 0.0],
+        _pad2: [0.0, 0.0],
     };
 
     let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {

@@ -44,6 +44,8 @@ struct GlassUniforms {
     rim_boost: f32,     // specular multiplier (0.5 - 2.5)
     inner_glow: f32,    // luminous core intensity for dark wallpapers (0.0 - 2.0)
     luminance_threshold: f32, // contrast threshold (default 0.35)
+    pointer_vel: vec2<f32>,
+    _pad2: vec2<f32>,
 }
 
 @group(0) @binding(0) var<uniform> params: GlassUniforms;
@@ -1591,18 +1593,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
         let front_r = age * 1450.0;
         let d = r - front_r;
-        let band = 115.0 + age * 95.0;
+        let band = 130.0 + age * 100.0;
         let env = exp(-(d * d) / (2.0 * band * band)) * smoothstep(0.0, 28.0, front_r + 10.0);
-        let radial_atten = 1.0 / sqrt(1.0 + r * 0.0030);
+        let radial_atten = 1.0 / sqrt(1.0 + r * 0.0028);
 
-        // Dispersive gravity-capillary packet: primary swell + finer leading/trailing capillary rings
-        let swell = -cos(d * 0.052 - age * 1.1) * 0.88;
-        let capillary = -sin(d * 0.135 - age * 2.2) * 0.36 * exp(-abs(d) * 0.006);
-        let inner_wake = sin(r * 0.105 - age * 14.5) * exp(-r * 0.010) * exp(-age * 2.6) * 0.62;
+        // Airy, uncongested gravity-capillary packet
+        let swell = -cos(d * 0.036 - age * 0.9) * 0.90;
+        let capillary = -sin(d * 0.072 - age * 1.5) * 0.25 * exp(-abs(d) * 0.005);
+        let inner_wake = sin(r * 0.068 - age * 11.0) * exp(-r * 0.011) * exp(-age * 3.4) * 0.55;
 
         let wave_slope_scalar = (env * (swell + capillary) + inner_wake) * radial_atten * intensity;
-        let wave_curv = (env * (sin(d * 0.052 - age * 1.1) * 0.75 + cos(d * 0.135 - age * 2.2) * 0.45)
-            + cos(r * 0.105 - age * 14.5) * exp(-r * 0.010) * exp(-age * 2.6) * 0.5)
+        let wave_curv = (env * (sin(d * 0.036 - age * 0.9) * 0.75 + cos(d * 0.072 - age * 1.5) * 0.30)
+            + cos(r * 0.068 - age * 11.0) * exp(-r * 0.011) * exp(-age * 3.4) * 0.45)
             * radial_atten * intensity;
 
         let slope_mag = abs(wave_slope_scalar);
@@ -1743,30 +1745,26 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let r = sqrt(max(r2, 1e-6));
         let dir_pix = to_pix / r;
 
-        // Smooth wide water-surface manipulation: rich refractive wake + capillary ripples with soft Gaussian edge blend
-        let sigma_w = 135.0;
-        let gauss_blend = exp(-r2 / (2.0 * sigma_w * sigma_w));
-        let core_taper = smoothstep(1.5, 16.0, r);
-        let ripple_wave = sin(r * 0.115 - params.time * 4.6) * 0.62
-            + sin(r * 0.058 - params.time * 2.7) * 0.38;
-        let radial_wake = -to_pix / (sigma_w * 0.65);
-        let water_slope = (dir_pix * ripple_wave * 0.85 + radial_wake * 0.55) * gauss_blend * core_taper;
+        // Single smooth comet-tail field that fades monotonically to 0.0 at radius max_r (zero rings/layers)
+        let vel_px = params.pointer_vel * params.surface_size;
+        let speed_px = length(vel_px);
+        let speed = clamp(speed_px / 18.0, 0.0, 1.0);
+        let vel_dir = select(vec2<f32>(1.0, 0.0), vel_px / max(speed_px, 1e-4), speed_px > 0.2);
+        let along = dot(to_pix, vel_dir);
+        let perp = length(to_pix - vel_dir * along);
+        let behind = smoothstep(0.0, -45.0, along);
+        let tail_stretch = 1.0 + speed * 2.4 * behind;
+        let r_eff = length(vec2<f32>(along / tail_stretch, perp));
 
-        let edge_band = smoothstep(bezel * 2.4, 0.0, depth);
-        let w_edge = exp(-r2 / (2.0 * 145.0 * 145.0)) * edge_band;
-        let rim_pull = -(to_pix / max(r, 16.0)) * w_edge * 0.95;
+        let max_r = 145.0;
+        let u = clamp(1.0 - r_eff / max_r, 0.0, 1.0);
+        let falloff = u * u * u;
 
-        water_grad_bend = water_slope * 1.15 + rim_pull;
-        water_disp_px = water_slope * 14.5 - dir_pix * w_edge * 7.5;
-        water_edge_caustic = (w_edge * smoothstep(3.5, 0.0, depth) * 1.05)
-            + clamp(ripple_wave, 0.0, 1.0) * gauss_blend * 0.24;
-
-        let w_n3 = normalize(vec3<f32>(water_grad_bend.x, water_grad_bend.y, 1.0));
-        let w_light = normalize(vec3<f32>(-0.35, -0.55, 0.76));
-        let w_half = normalize(w_light + vec3<f32>(0.0, 0.0, 1.0));
-        water_glint = pow(max(dot(w_n3, w_half), 0.0), 26.0)
-            * smoothstep(0.06, 0.60, length(water_grad_bend))
-            * gauss_blend * 0.52;
+        let edge_band = smoothstep(bezel * 2.0, 0.0, depth);
+        water_grad_bend = dir_pix * falloff * (0.28 + speed * 0.22);
+        water_disp_px = -dir_pix * falloff * (5.5 + speed * 4.5);
+        water_edge_caustic = falloff * (0.14 + speed * 0.10) + edge_band * falloff * 0.35;
+        water_glint = falloff * (0.08 + speed * 0.10);
     }
 
     // Meniscus refraction vector follows the true analytic surface normal + capillary slope
