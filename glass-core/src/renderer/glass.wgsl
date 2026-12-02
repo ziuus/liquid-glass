@@ -1576,6 +1576,53 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if params.padding >= 41.5 && params.padding <= 42.5 {
         return textureSampleLevel(overlay_texture, background_sampler, uv, 0.0);
     }
+
+    // Full-Screen Underwater Touch Wave Pass (Element type 29.0):
+    // Bends captured desktop pixels like touching pure crystal water lying over the entire screen.
+    if params.padding >= 28.5 && params.padding <= 29.5 {
+        let age = max(params.tint.x, 0.0);
+        let fade = clamp(params.tint.y, 0.0, 1.0);
+        let intensity = select(1.0, params.tint.z, params.tint.z > 0.01);
+        let pix_px = uv * params.surface_size;
+        let origin_px = params.pointer_pos * params.surface_size;
+        let delta_px = pix_px - origin_px;
+        let r = length(delta_px);
+        let dir = delta_px / max(r, 1e-4);
+
+        let front_r = age * 1550.0;
+        let d = r - front_r;
+        let band = 95.0 + age * 78.0;
+        let phase = d * 0.070 - age * 1.4;
+        let env = exp(-(d * d) / (2.0 * band * band)) * smoothstep(0.0, 30.0, front_r + 12.0);
+        let splash_env = exp(-(r * r) / (2.0 * 110.0 * 110.0)) * exp(-age * 4.5);
+
+        let wave_slope_scalar = (env * (-cos(phase) * 0.95 - 0.36 * sin(phase * 2.1))
+            + splash_env * sin(r * 0.095 - age * 18.0) * 0.78) * intensity;
+
+        let slope_mag = abs(wave_slope_scalar);
+        if slope_mag < 0.012 || fade <= 0.005 {
+            return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        }
+
+        let amp_px = select(34.0, params.refraction_strength, params.refraction_strength >= 1.0);
+        let off_uv = (-dir * wave_slope_scalar * amp_px * fade) / params.surface_size;
+        let uv_r = clamp(uv + off_uv * 1.08, vec2<f32>(0.001), vec2<f32>(0.999));
+        let uv_g = clamp(uv + off_uv, vec2<f32>(0.001), vec2<f32>(0.999));
+        let uv_b = clamp(uv + off_uv * 0.92, vec2<f32>(0.001), vec2<f32>(0.999));
+        let refr_r = textureSampleLevel(background_texture, background_sampler, uv_r, 0.0).r;
+        let refr_g = textureSampleLevel(background_texture, background_sampler, uv_g, 0.0).g;
+        let refr_b = textureSampleLevel(background_texture, background_sampler, uv_b, 0.0).b;
+
+        let n3 = normalize(vec3<f32>(-dir.x * wave_slope_scalar * 0.90, -dir.y * wave_slope_scalar * 0.90, 1.0));
+        let light_3d = normalize(vec3<f32>(-0.35, -0.55, 0.76));
+        let view_vec = vec3<f32>(0.0, 0.0, 1.0);
+        let half_vec = normalize(light_3d + view_vec);
+        let spec = pow(max(dot(n3, half_vec), 0.0), 28.0) * smoothstep(0.06, 0.55, slope_mag) * fade;
+        let crest_caustic = smoothstep(0.18, 0.85, wave_slope_scalar) * 0.14 * fade;
+        let crystal_col = vec3<f32>(refr_r, refr_g, refr_b) + vec3<f32>(spec * 0.68 + crest_caustic);
+        let alpha = clamp((smoothstep(0.012, 0.14, slope_mag) * 0.95 + spec * 1.2) * fade, 0.0, 1.0);
+        return vec4<f32>(crystal_col * alpha, alpha);
+    }
     
     // ════════════════════════════════════════════
     // CLEAN GEOMETRIC CONTOUR (ZERO SQUARE SHADOW BOX)
@@ -1674,25 +1721,43 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // ════════════════════════════════════════════
     // 3. PHYSICAL 3D SNELL'S LAW REFRACTION BAND & REAL-TIME CAPILLARY WATER OPTICS
     // ════════════════════════════════════════════
-    // Real-time capillary water meniscus & normal deflection around active pointer (no synthetic sine ripples)
+    // Real-time hydrostatic liquid meniscus + capillary rim pull around active pointer
     let ptr_active = params.pointer_pos.x > -0.5 && params.pointer_pos.x < 1.5
         && params.pointer_pos.y > -0.5 && params.pointer_pos.y < 1.5
         && !is_liquid_text && style_mode >= 1.5;
     var water_disp_px = vec2<f32>(0.0);
     var water_grad_bend = vec2<f32>(0.0);
     var water_edge_caustic = 0.0;
+    var water_glint = 0.0;
     if ptr_active {
         let ptr_px = params.pointer_pos * params.surface_size;
         let pix_px = uv * params.surface_size;
         let to_pix = pix_px - ptr_px;
         let r2 = dot(to_pix, to_pix);
-        let sigma_d = 74.0;
-        let w_fluid = exp(-r2 / (2.0 * sigma_d * sigma_d));
-        let edge_band = smoothstep(bezel * 1.65, 0.0, depth);
-        let grad_w = -(to_pix / (sigma_d * sigma_d)) * w_fluid;
-        water_grad_bend = grad_w * (44.0 * edge_band + 18.0);
-        water_disp_px = -to_pix * w_fluid * (0.14 + 0.20 * edge_band);
-        water_edge_caustic = w_fluid * smoothstep(2.4, 0.0, depth);
+        let r = sqrt(max(r2, 1e-6));
+        let dir_pix = to_pix / r;
+        let sigma_c = 58.0;
+        let r_norm = r / sigma_c;
+        let w_core = exp(-0.5 * r_norm * r_norm);
+        // Zero-mean volume-conserving hydrostatic crown slope dH/dr
+        let dh_dr = (-2.1 + 0.56 * r_norm * r_norm) * (r_norm / sigma_c) * w_core;
+        let crown_slope = dir_pix * (-dh_dr * sigma_c * 2.5);
+
+        let edge_band = smoothstep(bezel * 2.1, 0.0, depth);
+        let w_edge = exp(-r2 / (2.0 * 92.0 * 92.0)) * edge_band;
+        let rim_pull = -(to_pix / max(r, 14.0)) * w_edge * 1.15;
+
+        water_grad_bend = crown_slope * 1.45 + rim_pull;
+        water_disp_px = crown_slope * 16.5 - dir_pix * w_edge * 9.5;
+        water_edge_caustic = (w_edge * smoothstep(3.2, 0.0, depth) * 1.35)
+            + clamp(-dh_dr * sigma_c, 0.0, 1.0) * exp(-r2 / (2.0 * 96.0 * 96.0)) * 0.42;
+
+        let w_n3 = normalize(vec3<f32>(water_grad_bend.x, water_grad_bend.y, 1.0));
+        let w_light = normalize(vec3<f32>(-0.35, -0.55, 0.76));
+        let w_half = normalize(w_light + vec3<f32>(0.0, 0.0, 1.0));
+        water_glint = pow(max(dot(w_n3, w_half), 0.0), 22.0)
+            * smoothstep(0.06, 0.72, length(water_grad_bend))
+            * exp(-r2 / (2.0 * 112.0 * 112.0));
     }
 
     // Meniscus refraction vector follows the true analytic surface normal + capillary slope
@@ -1845,7 +1910,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if effective_light > 0.5 {
         // ── LIGHT / WHITE BACKDROP: CRYSTALLINE SPECULAR GLINT + SHADOW-SIDE OPTICAL GROUNDING ──
         // Zero white outline on bottom or sides. Lit side gets clean glint; shadow side gets subtle grounding
-        let lit_highlight = (spec_line * 0.32 + water_edge_caustic * 0.22) * effective_rim_boost;
+        let lit_highlight = (spec_line * 0.32 + water_edge_caustic * 0.24 + water_glint * 0.28) * effective_rim_boost;
         let shadow_factor = select(0.075, 0.145, is_liquid_text);
         let shadow_meniscus = smoothstep(1.8, 0.0, depth) * pow(shadow_facing, 2.0) * shadow_factor * top_flush;
         let glass_grounding = select(0.0, smoothstep(0.0, 5.0, depth) * (0.08 + 0.05 * (depth / 11.0)), is_liquid_text);
@@ -1854,7 +1919,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // ── DARK / VIBRANT BACKDROP (e.g. Ferns, Retro, Pitch Black): LIT SPECULAR + OPTICAL FROST ──
         // Pure crystal-clear glass with directional angled top-left specular rim (zero full border)
         let digit_spec_boost = select(1.0, 2.4, is_liquid_text);
-        let water_caustic = water_edge_caustic * (0.28 + 0.45 * light_facing) * top_flush;
+        let water_caustic = water_edge_caustic * (0.30 + 0.45 * light_facing) * top_flush + water_glint * 0.34;
         let dark_spec = (spec_line * 0.90 + water_caustic) * digit_spec_boost * effective_rim_boost;
         let dark_rim = smoothstep(1.8, 0.0, depth) * (0.72 * light_facing + 0.14 * pow(shadow_facing, 2.5)) * top_flush * effective_rim_boost;
         let glass_sheen = vec3<f32>(0.0);
