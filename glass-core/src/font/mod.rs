@@ -22,7 +22,7 @@ pub(crate) fn blend_premul_px(buf: &mut [u8], idx: usize, color: [u8; 4], cov: f
     buf[idx + 3] = (src_a + (buf[idx + 3] as u32 * inv_a + 127) / 255).min(255) as u8;
 }
 
-static GLOBAL_FONT_SCALE: AtomicU32 = AtomicU32::new(1.18f32.to_bits());
+static GLOBAL_FONT_SCALE: AtomicU32 = AtomicU32::new(1.24f32.to_bits());
 
 const FONT_BOLD: &[u8] = include_bytes!("../../assets/fonts/Quicksand-Bold.ttf");
 const FONT_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Quicksand-SemiBold.ttf");
@@ -218,7 +218,8 @@ impl UIFont {
 
         let is_dark_ink =
             (color[0] as u32 * 299 + color[1] as u32 * 587 + color[2] as u32 * 114) < 115_000;
-        let gamma_exp = if is_dark_ink { 0.85f32 } else { 1.0f32 };
+        // Dark ink gets gentle stem preservation; light ink slightly trims dark-mode bloom.
+        let gamma_exp = if is_dark_ink { 0.88f32 } else { 1.04f32 };
 
         for ch in text.chars() {
             let glyph = scaled.scaled_glyph(ch);
