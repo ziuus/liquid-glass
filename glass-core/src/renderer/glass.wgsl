@@ -1743,27 +1743,30 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let r = sqrt(max(r2, 1e-6));
         let dir_pix = to_pix / r;
 
-        // Broad water-surface manipulation: gentle capillary ripples + soft wake rather than a bead/drop
-        let wave_env = exp(-r / 92.0) * smoothstep(2.0, 20.0, r);
-        let ripple_wave = sin(r * 0.125 - params.time * 4.8) * 0.65
-            + sin(r * 0.065 - params.time * 2.9) * 0.35;
-        let gentle_slope = dir_pix * (wave_env * ripple_wave * 0.42);
+        // Smooth wide water-surface manipulation: rich refractive wake + capillary ripples with soft Gaussian edge blend
+        let sigma_w = 135.0;
+        let gauss_blend = exp(-r2 / (2.0 * sigma_w * sigma_w));
+        let core_taper = smoothstep(1.5, 16.0, r);
+        let ripple_wave = sin(r * 0.115 - params.time * 4.6) * 0.62
+            + sin(r * 0.058 - params.time * 2.7) * 0.38;
+        let radial_wake = -to_pix / (sigma_w * 0.65);
+        let water_slope = (dir_pix * ripple_wave * 0.85 + radial_wake * 0.55) * gauss_blend * core_taper;
 
-        let edge_band = smoothstep(bezel * 2.2, 0.0, depth);
-        let w_edge = exp(-r2 / (2.0 * 115.0 * 115.0)) * edge_band;
-        let rim_pull = -(to_pix / max(r, 18.0)) * w_edge * 0.55;
+        let edge_band = smoothstep(bezel * 2.4, 0.0, depth);
+        let w_edge = exp(-r2 / (2.0 * 145.0 * 145.0)) * edge_band;
+        let rim_pull = -(to_pix / max(r, 16.0)) * w_edge * 0.95;
 
-        water_grad_bend = gentle_slope + rim_pull;
-        water_disp_px = gentle_slope * 7.5 - dir_pix * w_edge * 4.5;
-        water_edge_caustic = (w_edge * smoothstep(3.2, 0.0, depth) * 0.72)
-            + clamp(wave_env * ripple_wave, 0.0, 1.0) * 0.18;
+        water_grad_bend = water_slope * 1.15 + rim_pull;
+        water_disp_px = water_slope * 14.5 - dir_pix * w_edge * 7.5;
+        water_edge_caustic = (w_edge * smoothstep(3.5, 0.0, depth) * 1.05)
+            + clamp(ripple_wave, 0.0, 1.0) * gauss_blend * 0.24;
 
         let w_n3 = normalize(vec3<f32>(water_grad_bend.x, water_grad_bend.y, 1.0));
         let w_light = normalize(vec3<f32>(-0.35, -0.55, 0.76));
         let w_half = normalize(w_light + vec3<f32>(0.0, 0.0, 1.0));
-        water_glint = pow(max(dot(w_n3, w_half), 0.0), 34.0)
-            * smoothstep(0.08, 0.55, length(water_grad_bend))
-            * exp(-r2 / (2.0 * 120.0 * 120.0)) * 0.32;
+        water_glint = pow(max(dot(w_n3, w_half), 0.0), 26.0)
+            * smoothstep(0.06, 0.60, length(water_grad_bend))
+            * gauss_blend * 0.52;
     }
 
     // Meniscus refraction vector follows the true analytic surface normal + capillary slope
