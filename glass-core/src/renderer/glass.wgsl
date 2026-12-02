@@ -1756,15 +1756,21 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let tail_stretch = 1.0 + speed * 2.4 * behind;
         let r_eff = length(vec2<f32>(along / tail_stretch, perp));
 
-        let max_r = 145.0;
+        let max_r = 165.0;
         let u = clamp(1.0 - r_eff / max_r, 0.0, 1.0);
         let falloff = u * u * u;
 
-        let edge_band = smoothstep(bezel * 2.0, 0.0, depth);
-        water_grad_bend = dir_pix * falloff * (0.28 + speed * 0.22);
-        water_disp_px = -dir_pix * falloff * (5.5 + speed * 4.5);
-        water_edge_caustic = falloff * (0.14 + speed * 0.10) + edge_band * falloff * 0.35;
-        water_glint = falloff * (0.08 + speed * 0.10);
+        let edge_band = smoothstep(bezel * 2.2, 0.0, depth);
+        water_grad_bend = dir_pix * falloff * (0.95 + speed * 0.65);
+        water_disp_px = -dir_pix * falloff * (18.0 + speed * 12.0);
+        water_edge_caustic = falloff * (0.36 + speed * 0.22) + edge_band * falloff * 0.78;
+
+        let w_n3 = normalize(vec3<f32>(water_grad_bend.x, water_grad_bend.y, 1.0));
+        let w_light = normalize(vec3<f32>(-0.35, -0.55, 0.76));
+        let w_half = normalize(w_light + vec3<f32>(0.0, 0.0, 1.0));
+        water_glint = pow(max(dot(w_n3, w_half), 0.0), 22.0)
+            * smoothstep(0.05, 0.55, length(water_grad_bend))
+            * falloff * 0.65;
     }
 
     // Meniscus refraction vector follows the true analytic surface normal + capillary slope
