@@ -1882,11 +1882,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if style_mode >= 1.5 {
         // ── 2.0: TRUE COLOR LIQUID GLASS ──
         // Crystal-clear optical Snell refraction on panels when blur_radius == 0.0
-        let text_blur_r = select(3.0, 6.0, effective_light > 0.5);
+        let text_blur_r = select(10.0, 12.0, effective_light > 0.5);
         let cur_radius = select(clamp(params.blur_radius, 0.0, 48.0), text_blur_r, is_liquid_text);
         if cur_radius > 0.5 {
             let frosted_col = sample_frost_blur(uv + off_uv, cur_radius);
-            let blur_mix = select(clamp(cur_radius / 26.0, 0.0, 0.65), 0.08, is_liquid_text);
+            let blur_mix = select(clamp(cur_radius / 26.0, 0.0, 0.65), 0.42, is_liquid_text);
             col = mix(sharp_col, frosted_col, blur_mix);
         } else {
             col = sharp_col;
@@ -1933,13 +1933,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     } else if effective_light > 0.5 {
         // ── LIGHT / WHITE BACKDROP: CRYSTALLINE SPECULAR GLINT + SHADOW-SIDE OPTICAL GROUNDING ──
-        // Zero white outline on bottom or sides. Lit side gets clean glint; shadow side gets subtle grounding
-        let lit_highlight = (spec_line * 0.32 + water_edge_caustic * 0.26 + water_glint * 0.28) * effective_rim_boost;
-        let shadow_factor = select(0.075, 0.145, is_liquid_text);
-        let shadow_meniscus = smoothstep(1.8, 0.0, depth) * pow(shadow_facing, 2.0) * shadow_factor * top_flush;
-        let glass_grounding = select(0.0, smoothstep(0.0, 5.0, depth) * (0.08 + 0.05 * (depth / 11.0)), is_liquid_text);
         let _unused_hover = water_hover_falloff + water_hover_speed;
-        base_surface = col + vec3<f32>(lit_highlight) - vec3<f32>(shadow_meniscus + glass_grounding);
+        if is_liquid_text {
+            // Pure clear crystal silhouette on bright wallpapers (zero color shade):
+            // 360-degree refractive meniscus contour + inset top-left bevel highlight ridge.
+            let meniscus_360 = smoothstep(1.9, 0.0, depth) * (0.20 + 0.24 * pow(shadow_facing, 1.4)) * effective_rim_boost;
+            let inset_glint = smoothstep(1.1, 2.5, depth) * smoothstep(5.5, 2.5, depth) * pow(light_facing, 1.8) * 0.36 * effective_rim_boost;
+            let glass_grounding = smoothstep(0.0, 4.5, depth) * 0.06;
+            base_surface = col + vec3<f32>(inset_glint) - vec3<f32>(meniscus_360 + glass_grounding);
+        } else {
+            let lit_highlight = (spec_line * 0.32 + water_edge_caustic * 0.26 + water_glint * 0.28) * effective_rim_boost;
+            let shadow_meniscus = smoothstep(1.8, 0.0, depth) * pow(shadow_facing, 2.0) * 0.075 * top_flush;
+            base_surface = col + vec3<f32>(lit_highlight) - vec3<f32>(shadow_meniscus);
+        }
     } else {
         // ── DARK / VIBRANT BACKDROP (e.g. Ferns, Retro, Pitch Black): LIT SPECULAR + OPTICAL FROST ──
         // Pure crystal-clear glass with directional angled top-left specular rim (zero full border)
@@ -1974,7 +1980,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let core_glow = pow(cyl_bulge, 1.8) * crystal_luminance;
 
             // Razor-crisp gleaming Fresnel edge ring for high-contrast silhouette on dark walls
-            let fresnel_360 = smoothstep(1.4, 0.0, depth) * (0.30 + 0.56 * light_facing) * effective_rim_boost;
+            let fresnel_360 = smoothstep(1.75, 0.0, depth) * (0.36 + 0.58 * light_facing) * effective_rim_boost;
 
             // Subtle shadow-side bottom reflection
             let shadow_grounding = smoothstep(1.3, 0.0, depth) * pow(shadow_facing, 2.2) * 0.18 * crystal_tint;
