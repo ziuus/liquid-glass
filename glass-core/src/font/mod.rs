@@ -218,7 +218,7 @@ impl UIFont {
 
         let is_dark_ink =
             (color[0] as u32 * 299 + color[1] as u32 * 587 + color[2] as u32 * 114) < 115_000;
-        let gamma_exp = if is_dark_ink { 0.75f32 } else { 0.92f32 };
+        let gamma_exp = if is_dark_ink { 0.85f32 } else { 1.0f32 };
 
         for ch in text.chars() {
             let glyph = scaled.scaled_glyph(ch);
