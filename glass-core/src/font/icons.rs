@@ -204,20 +204,8 @@ pub fn draw_vector_icon(
             }
             if hits > 0.0 {
                 let cov = hits * inv16;
-                let alpha = ((cov * color[3] as f32).round() as u32).min(255);
-                if alpha > 0 {
-                    let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-                    if idx + 3 < buf.len() {
-                        let inv_a = 255 - alpha;
-                        buf[idx] =
-                            ((color[0] as u32 * alpha + buf[idx] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 1] =
-                            ((color[1] as u32 * alpha + buf[idx + 1] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 2] =
-                            ((color[2] as u32 * alpha + buf[idx + 2] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 3] = (buf[idx + 3] as u32 + alpha).min(255) as u8;
-                    }
-                }
+                let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
+                super::blend_premul_px(buf, idx, color, cov);
             }
         }
     }

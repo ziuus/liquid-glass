@@ -7,7 +7,22 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 mod icons;
 
-static GLOBAL_FONT_SCALE: AtomicU32 = AtomicU32::new(1.12f32.to_bits());
+#[inline]
+pub(crate) fn blend_premul_px(buf: &mut [u8], idx: usize, color: [u8; 4], cov: f32) {
+    let src_a = ((cov * color[3] as f32).round() as u32).min(255);
+    if src_a == 0 || idx + 3 >= buf.len() {
+        return;
+    }
+    let inv_a = 255 - src_a;
+    buf[idx] = ((color[0] as u32 * src_a + buf[idx] as u32 * inv_a + 127) / 255).min(255) as u8;
+    buf[idx + 1] =
+        ((color[1] as u32 * src_a + buf[idx + 1] as u32 * inv_a + 127) / 255).min(255) as u8;
+    buf[idx + 2] =
+        ((color[2] as u32 * src_a + buf[idx + 2] as u32 * inv_a + 127) / 255).min(255) as u8;
+    buf[idx + 3] = (src_a + (buf[idx + 3] as u32 * inv_a + 127) / 255).min(255) as u8;
+}
+
+static GLOBAL_FONT_SCALE: AtomicU32 = AtomicU32::new(1.15f32.to_bits());
 
 const FONT_BOLD: &[u8] = include_bytes!("../../assets/fonts/Quicksand-Bold.ttf");
 const FONT_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Quicksand-SemiBold.ttf");
@@ -201,6 +216,10 @@ impl UIFont {
         let scaled = font.as_scaled(scale);
         let mut pen_x = x;
 
+        let is_dark_ink =
+            (color[0] as u32 * 299 + color[1] as u32 * 587 + color[2] as u32 * 114) < 115_000;
+        let gamma_exp = if is_dark_ink { 0.50f32 } else { 0.72f32 };
+
         for ch in text.chars() {
             let glyph = scaled.scaled_glyph(ch);
             let adv = scaled.h_advance(glyph.id);
@@ -214,21 +233,13 @@ impl UIFont {
                     let py = bounds.min.y as i32 + gy as i32;
                     if px >= 0 && px < width as i32 && py >= 0 && py < height as i32 {
                         let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-                        let alpha = ((coverage * color[3] as f32).round() as u32).min(255);
-                        if alpha > 0 {
-                            let inv_a = 255 - alpha;
-                            let r =
-                                ((color[0] as u32 * alpha + buf[idx] as u32 * inv_a) / 255) as u8;
-                            let g = ((color[1] as u32 * alpha + buf[idx + 1] as u32 * inv_a) / 255)
-                                as u8;
-                            let b = ((color[2] as u32 * alpha + buf[idx + 2] as u32 * inv_a) / 255)
-                                as u8;
-                            let out_a = (buf[idx + 3] as u32 + alpha).min(255) as u8;
-                            buf[idx] = r;
-                            buf[idx + 1] = g;
-                            buf[idx + 2] = b;
-                            buf[idx + 3] = out_a;
-                        }
+                        // Asymmetric stem darkening balances sRGB/linear perceptual stroke weight for dark and light ink.
+                        let shaped_cov = if coverage > 0.0 {
+                            coverage.clamp(0.0, 1.0).powf(gamma_exp)
+                        } else {
+                            0.0
+                        };
+                        blend_premul_px(buf, idx, color, shaped_cov);
                     }
                 });
             }
@@ -257,16 +268,7 @@ impl UIFont {
         for py in y_min..=y_max {
             for px in x_min..=x_max {
                 let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-                let alpha = color[3] as u32;
-                if alpha > 0 {
-                    let inv_a = 255 - alpha;
-                    buf[idx] = ((color[0] as u32 * alpha + buf[idx] as u32 * inv_a) / 255) as u8;
-                    buf[idx + 1] =
-                        ((color[1] as u32 * alpha + buf[idx + 1] as u32 * inv_a) / 255) as u8;
-                    buf[idx + 2] =
-                        ((color[2] as u32 * alpha + buf[idx + 2] as u32 * inv_a) / 255) as u8;
-                    buf[idx + 3] = (buf[idx + 3] as u32 + alpha).min(255) as u8;
-                }
+                blend_premul_px(buf, idx, color, 1.0);
             }
         }
     }
@@ -291,16 +293,7 @@ impl UIFont {
         for py in y_min..=y_max {
             for px in x_min..=x_max {
                 let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-                let alpha = color[3] as u32;
-                if alpha > 0 {
-                    let inv_a = 255 - alpha;
-                    buf[idx] = ((color[0] as u32 * alpha + buf[idx] as u32 * inv_a) / 255) as u8;
-                    buf[idx + 1] =
-                        ((color[1] as u32 * alpha + buf[idx + 1] as u32 * inv_a) / 255) as u8;
-                    buf[idx + 2] =
-                        ((color[2] as u32 * alpha + buf[idx + 2] as u32 * inv_a) / 255) as u8;
-                    buf[idx + 3] = (buf[idx + 3] as u32 + alpha).min(255) as u8;
-                }
+                blend_premul_px(buf, idx, color, 1.0);
             }
         }
     }
@@ -334,18 +327,8 @@ impl UIFont {
                 };
                 if d < 1.0 {
                     let cov = (1.0 - d).clamp(0.0, 1.0);
-                    let alpha = ((cov * color[3] as f32).round() as u32).min(255);
-                    if alpha > 0 {
-                        let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-                        let inv_a = 255 - alpha;
-                        buf[idx] =
-                            ((color[0] as u32 * alpha + buf[idx] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 1] =
-                            ((color[1] as u32 * alpha + buf[idx + 1] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 2] =
-                            ((color[2] as u32 * alpha + buf[idx + 2] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 3] = (buf[idx + 3] as u32 + alpha).min(255) as u8;
-                    }
+                    let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
+                    blend_premul_px(buf, idx, color, cov);
                 }
             }
         }
@@ -383,18 +366,8 @@ impl UIFont {
                 let dist_to_boundary = d_sdf.abs() - half_sw;
                 if dist_to_boundary < 0.5 {
                     let cov = (0.5 - dist_to_boundary).clamp(0.0, 1.0);
-                    let alpha = ((cov * color[3] as f32).round() as u32).min(255);
-                    if alpha > 0 {
-                        let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-                        let inv_a = 255 - alpha;
-                        buf[idx] =
-                            ((color[0] as u32 * alpha + buf[idx] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 1] =
-                            ((color[1] as u32 * alpha + buf[idx + 1] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 2] =
-                            ((color[2] as u32 * alpha + buf[idx + 2] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 3] = (buf[idx + 3] as u32 + alpha).min(255) as u8;
-                    }
+                    let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
+                    blend_premul_px(buf, idx, color, cov);
                 }
             }
         }
@@ -439,18 +412,8 @@ impl UIFont {
                 let d = d0.min(d1) - stroke * 0.5;
                 if d < 1.0 {
                     let cov = (1.0 - d).clamp(0.0, 1.0);
-                    let alpha = ((cov * color[3] as f32).round() as u32).min(255);
-                    if alpha > 0 {
-                        let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-                        let inv_a = 255 - alpha;
-                        buf[idx] =
-                            ((color[0] as u32 * alpha + buf[idx] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 1] =
-                            ((color[1] as u32 * alpha + buf[idx + 1] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 2] =
-                            ((color[2] as u32 * alpha + buf[idx + 2] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 3] = (buf[idx + 3] as u32 + alpha).min(255) as u8;
-                    }
+                    let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
+                    blend_premul_px(buf, idx, color, cov);
                 }
             }
         }
@@ -466,11 +429,11 @@ impl UIFont {
         cy: f32,
         color: [u8; 4],
     ) {
-        // Outline box: 11x10, r=2, stroke 1.3
-        Self::draw_rounded_rect_stroke(buf, width, height, cx, cy, 5.5, 5.0, 2.0, 1.3, color);
+        // Outline box: 11x10, r=2, stroke 1.5
+        Self::draw_rounded_rect_stroke(buf, width, height, cx, cy, 5.5, 5.0, 2.0, 1.5, color);
         // Top pins
-        Self::draw_rounded_rect_fill(buf, width, height, cx - 2.5, cy - 5.5, 0.7, 1.2, 0.5, color);
-        Self::draw_rounded_rect_fill(buf, width, height, cx + 2.5, cy - 5.5, 0.7, 1.2, 0.5, color);
+        Self::draw_rounded_rect_fill(buf, width, height, cx - 2.5, cy - 5.5, 0.8, 1.3, 0.5, color);
+        Self::draw_rounded_rect_fill(buf, width, height, cx + 2.5, cy - 5.5, 0.8, 1.3, 0.5, color);
     }
 
     /// Draw a minimal battery capsule with level gauge
@@ -484,8 +447,8 @@ impl UIFont {
         level: f32,
         color: [u8; 4],
     ) {
-        // Outer capsule: 24x10, r=4, stroke 1.3
-        Self::draw_rounded_rect_stroke(buf, width, height, cx, cy, 12.0, 5.0, 4.0, 1.3, color);
+        // Outer capsule: 24x10, r=4, stroke 1.5
+        Self::draw_rounded_rect_stroke(buf, width, height, cx, cy, 12.0, 5.0, 4.0, 1.5, color);
         // Positive terminal knob on right
         Self::draw_rounded_rect_fill(buf, width, height, cx + 13.0, cy, 1.0, 2.5, 1.0, color);
         // Filled level bar inside
@@ -541,18 +504,8 @@ impl UIFont {
                 let d = dist_y.max(dist_x);
                 if d < 1.0 {
                     let cov = (1.0 - d).clamp(0.0, 1.0);
-                    let alpha = ((cov * color[3] as f32).round() as u32).min(255);
-                    if alpha > 0 {
-                        let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-                        let inv_a = 255 - alpha;
-                        buf[idx] =
-                            ((color[0] as u32 * alpha + buf[idx] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 1] =
-                            ((color[1] as u32 * alpha + buf[idx + 1] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 2] =
-                            ((color[2] as u32 * alpha + buf[idx + 2] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 3] = (buf[idx + 3] as u32 + alpha).min(255) as u8;
-                    }
+                    let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
+                    blend_premul_px(buf, idx, color, cov);
                 }
             }
         }
@@ -641,18 +594,8 @@ impl UIFont {
                 let d = dist_y.max(dist_x);
                 if d < 1.0 {
                     let cov = (1.0 - d).clamp(0.0, 1.0);
-                    let alpha = ((cov * color[3] as f32).round() as u32).min(255);
-                    if alpha > 0 {
-                        let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-                        let inv_a = 255 - alpha;
-                        buf[idx] =
-                            ((color[0] as u32 * alpha + buf[idx] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 1] =
-                            ((color[1] as u32 * alpha + buf[idx + 1] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 2] =
-                            ((color[2] as u32 * alpha + buf[idx + 2] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 3] = (buf[idx + 3] as u32 + alpha).min(255) as u8;
-                    }
+                    let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
+                    blend_premul_px(buf, idx, color, cov);
                 }
             }
         }
@@ -703,18 +646,8 @@ impl UIFont {
                 let d = dist_y.max(dist_x);
                 if d < 1.0 {
                     let cov = (1.0 - d).clamp(0.0, 1.0);
-                    let alpha = ((cov * color[3] as f32).round() as u32).min(255);
-                    if alpha > 0 {
-                        let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-                        let inv_a = 255 - alpha;
-                        buf[idx] =
-                            ((color[0] as u32 * alpha + buf[idx] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 1] =
-                            ((color[1] as u32 * alpha + buf[idx + 1] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 2] =
-                            ((color[2] as u32 * alpha + buf[idx + 2] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 3] = (buf[idx + 3] as u32 + alpha).min(255) as u8;
-                    }
+                    let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
+                    blend_premul_px(buf, idx, color, cov);
                 }
             }
         }
@@ -739,7 +672,7 @@ impl UIFont {
             cx,
             cy,
             size,
-            1.45,
+            1.75,
             color,
             icons::ICON_BELL,
         );
@@ -777,18 +710,8 @@ impl UIFont {
                 let d = dist - half_s;
                 if d < 0.5 {
                     let cov = (0.5 - d).clamp(0.0, 1.0);
-                    let alpha = ((cov * color[3] as f32).round() as u32).min(255);
-                    if alpha > 0 {
-                        let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-                        let inv_a = 255 - alpha;
-                        buf[idx] =
-                            ((color[0] as u32 * alpha + buf[idx] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 1] =
-                            ((color[1] as u32 * alpha + buf[idx + 1] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 2] =
-                            ((color[2] as u32 * alpha + buf[idx + 2] as u32 * inv_a) / 255) as u8;
-                        buf[idx + 3] = (buf[idx + 3] as u32 + alpha).min(255) as u8;
-                    }
+                    let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
+                    blend_premul_px(buf, idx, color, cov);
                 }
             }
         }
@@ -927,7 +850,7 @@ impl UIFont {
     ) {
         let s = scale.clamp(0.75, 1.6);
         let sz = 24.0 * s;
-        let stroke = 1.75 * s;
+        let stroke = 2.0 * s;
         match icon_name {
             "terminal" => icons::draw_vector_icon(
                 buf,
@@ -1045,7 +968,7 @@ impl UIFont {
             cx,
             cy,
             18.0,
-            1.45,
+            1.7,
             color,
             icons::ICON_LOCK,
         );
@@ -1067,7 +990,7 @@ impl UIFont {
             cx,
             cy,
             18.0,
-            1.45,
+            1.7,
             color,
             icons::ICON_MOON,
         );
@@ -1093,26 +1016,15 @@ impl UIFont {
                 let px = x as f32 + 0.5;
                 let py = y as f32 + 0.5;
                 let dist = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
-                let d_ring = (dist - r).abs() - 0.75;
+                let d_ring = (dist - r).abs() - 0.90;
 
                 let angle = (py - cy).atan2(px - cx); // [-pi, pi]
                                                       // 270 degree arc, open top-right (from -0.5 to 0.5 rad gap)
                 let in_gap = (-0.4..0.6).contains(&angle);
                 if !in_gap {
-                    let alpha =
-                        (1.0 - Self::smoothstep(-0.4, 0.4, d_ring)) * (color[3] as f32 / 255.0);
-                    if alpha > 0.01 {
-                        let idx = ((y * width + x) * 4) as usize;
-                        if idx + 3 < buf.len() {
-                            let inv_a = 1.0 - alpha;
-                            buf[idx] = (color[0] as f32 * alpha + buf[idx] as f32 * inv_a) as u8;
-                            buf[idx + 1] =
-                                (color[1] as f32 * alpha + buf[idx + 1] as f32 * inv_a) as u8;
-                            buf[idx + 2] =
-                                (color[2] as f32 * alpha + buf[idx + 2] as f32 * inv_a) as u8;
-                            buf[idx + 3] = (alpha * 255.0).max(buf[idx + 3] as f32) as u8;
-                        }
-                    }
+                    let cov = 1.0 - Self::smoothstep(-0.4, 0.4, d_ring);
+                    let idx = ((y * width + x) * 4) as usize;
+                    blend_premul_px(buf, idx, color, cov);
                 }
             }
         }
@@ -1126,7 +1038,7 @@ impl UIFont {
             height,
             (ax - 3.5, ay - 1.0),
             (ax + 0.5, ay),
-            1.4,
+            1.6,
             color,
         );
         Self::draw_segment(
@@ -1135,7 +1047,7 @@ impl UIFont {
             height,
             (ax - 0.5, ay + 3.8),
             (ax + 0.5, ay),
-            1.4,
+            1.6,
             color,
         );
     }
@@ -1162,26 +1074,14 @@ impl UIFont {
                 let px = x as f32 + 0.5;
                 let py = y as f32 + 0.5;
                 let dist = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
-                let d_ring = (dist - arc_r).abs() - 0.70;
+                let d_ring = (dist - arc_r).abs() - 0.85;
 
                 let angle = (py - cy).atan2(px - cx);
                 let in_gap = (-2.7..-1.1).contains(&angle);
                 if !in_gap {
                     let cov = (1.0 - d_ring).clamp(0.0, 1.0);
-                    let alpha = ((cov * color[3] as f32).round() as u32).min(255);
-                    if alpha > 0 {
-                        let idx = ((y * width + x) * 4) as usize;
-                        if idx + 3 < buf.len() {
-                            let inv_a = 255 - alpha;
-                            buf[idx] =
-                                ((color[0] as u32 * alpha + buf[idx] as u32 * inv_a) / 255) as u8;
-                            buf[idx + 1] = ((color[1] as u32 * alpha + buf[idx + 1] as u32 * inv_a)
-                                / 255) as u8;
-                            buf[idx + 2] = ((color[2] as u32 * alpha + buf[idx + 2] as u32 * inv_a)
-                                / 255) as u8;
-                            buf[idx + 3] = (buf[idx + 3] as u32 + alpha).min(255) as u8;
-                        }
-                    }
+                    let idx = ((y * width + x) * 4) as usize;
+                    blend_premul_px(buf, idx, color, cov);
                 }
             }
         }
@@ -1298,7 +1198,7 @@ impl UIFont {
             cx,
             cy,
             18.0,
-            1.5,
+            1.75,
             color,
             icons::ICON_POWER,
         );
@@ -1317,8 +1217,8 @@ impl UIFont {
         color: [u8; 4],
     ) {
         let alpha = color[3];
-        // Outer body (half_w = 5.5, half_h = 3.5, r = 1.2, stroke = 1.0)
-        let stroke_color = [color[0], color[1], color[2], ((alpha as f32) * 0.65) as u8];
+        // Outer body (half_w = 5.5, half_h = 3.5, r = 1.2, stroke = 1.35)
+        let stroke_color = [color[0], color[1], color[2], ((alpha as f32) * 0.90) as u8];
         Self::draw_rounded_rect_stroke(
             buf,
             width,
@@ -1328,7 +1228,7 @@ impl UIFont {
             5.5,
             3.5,
             1.2,
-            1.0,
+            1.35,
             stroke_color,
         );
         // Positive terminal cap (+ right nipple)
@@ -1419,7 +1319,7 @@ impl UIFont {
             cx,
             cy,
             15.0,
-            1.2,
+            1.45,
             color,
             icons::ICON_CPU,
         );
@@ -1441,7 +1341,7 @@ impl UIFont {
             cx,
             cy,
             15.0,
-            1.2,
+            1.45,
             color,
             icons::ICON_RAM,
         );
@@ -1463,7 +1363,7 @@ impl UIFont {
             cx,
             cy,
             16.0,
-            1.35,
+            1.65,
             color,
             icons::ICON_CLOCK,
         );
@@ -1492,19 +1392,9 @@ impl UIFont {
                     let py = y as f32 + 0.5;
                     let dist = ((px - dcx).powi(2) + (py - cy).powi(2)).sqrt();
                     let d = dist - dot_r;
-                    let alpha = (1.0 - Self::smoothstep(-0.4, 0.4, d)) * (color[3] as f32 / 255.0);
-                    if alpha > 0.01 {
-                        let idx = ((y * width + x) * 4) as usize;
-                        if idx + 3 < buf.len() {
-                            let inv_a = 1.0 - alpha;
-                            buf[idx] = (color[0] as f32 * alpha + buf[idx] as f32 * inv_a) as u8;
-                            buf[idx + 1] =
-                                (color[1] as f32 * alpha + buf[idx + 1] as f32 * inv_a) as u8;
-                            buf[idx + 2] =
-                                (color[2] as f32 * alpha + buf[idx + 2] as f32 * inv_a) as u8;
-                            buf[idx + 3] = (alpha * 255.0).max(buf[idx + 3] as f32) as u8;
-                        }
-                    }
+                    let cov = 1.0 - Self::smoothstep(-0.4, 0.4, d);
+                    let idx = ((y * width + x) * 4) as usize;
+                    blend_premul_px(buf, idx, color, cov);
                 }
             }
         }
@@ -1637,25 +1527,14 @@ impl UIFont {
                     [r, g, b]
                 };
 
-                // Alpha blend onto destination buffer
-                let alpha = (outer_aa * 255.0) as u8;
+                // Premultiplied alpha blend onto destination buffer
                 let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-                let src_a = alpha as f32 / 255.0;
-                let dst_a = buf[idx + 3] as f32 / 255.0;
-                let out_a = src_a + dst_a * (1.0 - src_a);
-
-                if out_a > 0.0 {
-                    buf[idx] = ((final_rgb[0] as f32 * src_a
-                        + buf[idx] as f32 * dst_a * (1.0 - src_a))
-                        / out_a) as u8;
-                    buf[idx + 1] = ((final_rgb[1] as f32 * src_a
-                        + buf[idx + 1] as f32 * dst_a * (1.0 - src_a))
-                        / out_a) as u8;
-                    buf[idx + 2] = ((final_rgb[2] as f32 * src_a
-                        + buf[idx + 2] as f32 * dst_a * (1.0 - src_a))
-                        / out_a) as u8;
-                    buf[idx + 3] = (out_a * 255.0).min(255.0) as u8;
-                }
+                blend_premul_px(
+                    buf,
+                    idx,
+                    [final_rgb[0], final_rgb[1], final_rgb[2], 255],
+                    outer_aa,
+                );
             }
         }
     }
@@ -1755,23 +1634,18 @@ impl UIFont {
                     continue;
                 }
 
-                let src_a = (thumb_rgba[t_idx + 3] as f32 / 255.0) * aa;
                 let d_idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-                let dst_a = buf[d_idx + 3] as f32 / 255.0;
-                let out_a = src_a + dst_a * (1.0 - src_a);
-
-                if out_a > 0.0 {
-                    buf[d_idx] = ((thumb_rgba[t_idx] as f32 * src_a
-                        + buf[d_idx] as f32 * dst_a * (1.0 - src_a))
-                        / out_a) as u8;
-                    buf[d_idx + 1] = ((thumb_rgba[t_idx + 1] as f32 * src_a
-                        + buf[d_idx + 1] as f32 * dst_a * (1.0 - src_a))
-                        / out_a) as u8;
-                    buf[d_idx + 2] = ((thumb_rgba[t_idx + 2] as f32 * src_a
-                        + buf[d_idx + 2] as f32 * dst_a * (1.0 - src_a))
-                        / out_a) as u8;
-                    buf[d_idx + 3] = (out_a * 255.0).min(255.0) as u8;
-                }
+                blend_premul_px(
+                    buf,
+                    d_idx,
+                    [
+                        thumb_rgba[t_idx],
+                        thumb_rgba[t_idx + 1],
+                        thumb_rgba[t_idx + 2],
+                        thumb_rgba[t_idx + 3],
+                    ],
+                    aa,
+                );
             }
         }
     }

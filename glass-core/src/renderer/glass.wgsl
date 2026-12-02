@@ -53,6 +53,19 @@ struct GlassUniforms {
 @group(1) @binding(1) var background_sampler: sampler;
 @group(1) @binding(2) var overlay_texture: texture_2d<f32>;
 
+// Decode premultiplied sRGB UI overlay pixels to premultiplied linear without darkening anti-aliased edges.
+fn sample_overlay_linear(uv: vec2<f32>) -> vec4<f32> {
+    let c = textureSampleLevel(overlay_texture, background_sampler, uv, 0.0);
+    if c.a <= 0.0001 {
+        return vec4<f32>(0.0);
+    }
+    let srgb = clamp(c.rgb / c.a, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lo = srgb / 12.92;
+    let hi = pow((srgb + 0.055) / 1.055, vec3<f32>(2.4));
+    let lin = select(lo, hi, srgb > vec3<f32>(0.04045));
+    return vec4<f32>(lin * c.a, c.a);
+}
+
 @vertex
 fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> VertexOutput {
     var out: VertexOutput;
@@ -1576,7 +1589,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Pure Frameless Overlay Pass (Element type 42.0): renders overlay buffer directly with zero background/card box
     if params.padding >= 41.5 && params.padding <= 42.5 {
-        return textureSampleLevel(overlay_texture, background_sampler, uv, 0.0);
+        return sample_overlay_linear(uv);
     }
 
     // Full-Screen Underwater Touch Wave Pass (Element type 29.0):
@@ -1699,8 +1712,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Zero smear on lit/top edges; silky cubic smoothstep blend into desktop wallpaper.
     if sdf > 0.0 {
         if is_liquid_text {
-            let overlay = textureSampleLevel(overlay_texture, background_sampler, uv, 0.0);
-            return overlay;
+            return sample_overlay_linear(uv);
         }
         let shadow_radius = 7.0;
         if sdf < shadow_radius && top_flush > 0.5 {
@@ -2001,8 +2013,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     fin = mix(fin, app.glyph_color, app.glyph_mask);
 
-    // Composite dynamic interactive UI vector overlay (premultiplied alpha from CPU buffer)
-    let overlay = textureSampleLevel(overlay_texture, background_sampler, uv, 0.0);
+    // Composite dynamic interactive UI vector overlay (premultiplied sRGB -> premultiplied linear)
+    let overlay = sample_overlay_linear(uv);
     fin = fin * (1.0 - overlay.a) + overlay.rgb;
 
     var fin_a = 1.0;
