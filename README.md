@@ -18,13 +18,13 @@
 
 <br />
 
-| Crystalline Light Optical Refraction | Deep Dark Foliage Optical Refraction |
+| Control Center & App Launcher Refraction | 3D Hero Clock & Dynamic Island |
 | :---: | :---: |
-| <img src="docs/screenshots/glass-showcase-1.png" alt="Liquid Glass Crystalline Light" width="480" /> | <img src="docs/screenshots/glass-showcase-2.png" alt="Liquid Glass Deep Dark" width="480" /> |
+| <img src="docs/screenshots/glass-showcase-1.png" alt="Liquid Glass Control Center and App Launcher" width="480" /> | <img src="docs/screenshots/glass-showcase-2.png" alt="Liquid Glass Hero Clock and Dynamic Island" width="480" /> |
 
 <br />
 
-<img src="docs/screenshots/glass-showcase-3.png" alt="Liquid Glass Desktop Optical Lensing" width="100%" />
+<img src="docs/screenshots/showcase-video.gif" alt="Liquid Glass Interactive Desktop Showcase" width="100%" />
 
 *Physical plano-convex Snell refraction, Cauchy chromatic dispersion (RGB edge separation), directional 7px contact shadows, and tactile spring kinetics running natively on Wayland.*
 

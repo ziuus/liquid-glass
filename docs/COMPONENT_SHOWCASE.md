@@ -11,7 +11,7 @@ Live captures of the Liquid Glass engine running on Wayland, demonstrating physi
 ![Showcase 2](screenshots/glass-showcase-2.png)
 
 ### Screenshot 3: Full View
-![Showcase 3](screenshots/glass-showcase-3.png)
+![Showcase 3](screenshots/showcase-video.gif)
 
 ## Running Examples
 
@@ -91,7 +91,7 @@ for surface in surfaces {
 `/home/zius/Projects/liquid-glass/docs/screenshots/`
 - `showcase-current.png` - Latest capture
 - `glass-showcase-2.png` - Action shot
-- `glass-showcase-3.png` - Full view
+- `showcase-video.gif` - Interactive desktop video showcase
 
 ### Live Demos
 - **Native**: Run any example in `examples/`
