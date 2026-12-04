@@ -20,12 +20,6 @@
 
 <img src="docs/screenshots/showcase-video.gif" alt="Liquid Glass Interactive Desktop Showcase" width="100%" />
 
-<br />
-
-| Control Center & App Launcher Refraction | 3D Hero Clock & Dynamic Island |
-| :---: | :---: |
-| <img src="docs/screenshots/glass-showcase-1.png" alt="Liquid Glass Control Center and App Launcher" width="480" /> | <img src="docs/screenshots/glass-showcase-2.png" alt="Liquid Glass Hero Clock and Dynamic Island" width="480" /> |
-
 *Physical plano-convex Snell refraction, Cauchy chromatic dispersion (RGB edge separation), directional 7px contact shadows, and tactile spring kinetics running natively on Wayland.*
 
 <br />
