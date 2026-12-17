@@ -243,7 +243,7 @@ fn sample_frost_blur(uv: vec2<f32>, radius: f32) -> vec3<f32> {
             vec2<f32>(0.999),
         );
         let s = textureSampleLevel(background_texture, background_sampler, sample_uv, 0.0).rgb;
-        let w = exp(-r * r * 1.6);
+        let w = exp(-r * r * 2.2);
         col += s * w;
         total_w += w;
     }
@@ -1897,19 +1897,21 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var col: vec3<f32>;
 
     if style_mode >= 1.5 {
-        // ── 2.0: PURE LIQUID GLASS WITH SMOOTH OPTICAL BLUR ──
-        // Smooth uniform frost across the glass surface (zero bevel ring or edge step),
-        // with detail-adaptive bokeh over busy foliage.
+        // ── 2.0: PURE LIQUID GLASS WITH SILKY SINGLE-IMAGE OPTICAL BLUR ──
+        // Never blend raw 0px sharp_col over blurred frosted_col (which causes double-image ghosting).
+        // Instead, adapt the Gaussian blur radius smoothly across the panel.
         let text_blur_r = select(10.0, 15.0, effective_light > 0.5);
-        let panel_blur_r = max(clamp(params.blur_radius, 0.0, 48.0), 18.0);
-        let cur_radius = select(panel_blur_r, text_blur_r, is_liquid_text);
-        let frosted_col = sample_frost_blur(uv + off_uv, cur_radius);
-        let local_detail = length(sharp_col - frosted_col);
-        let detail_boost = smoothstep(0.04, 0.24, local_detail) * 0.32;
-        let panel_mix = clamp(0.46 + detail_boost, 0.46, 0.82);
-        let text_mix = select(0.42, 0.55, effective_light > 0.5);
-        let blur_mix = select(panel_mix, text_mix, is_liquid_text);
-        col = mix(sharp_col, frosted_col, blur_mix);
+        let base_panel_r = max(clamp(params.blur_radius, 0.0, 48.0), 12.0);
+        let quick_frost = sample_frost_blur(uv + off_uv * 0.45, base_panel_r);
+        if is_liquid_text {
+            let frosted_txt = sample_frost_blur(uv + off_uv, text_blur_r);
+            let text_mix = select(0.42, 0.55, effective_light > 0.5);
+            col = mix(sharp_col, frosted_txt, text_mix);
+        } else {
+            let local_detail = length(sharp_col - quick_frost);
+            let adaptive_r = clamp(base_panel_r + smoothstep(0.04, 0.24, local_detail) * 10.0, 10.0, 36.0);
+            col = sample_frost_blur(uv + off_uv * 0.45, adaptive_r);
+        }
     } else if style_mode >= 0.5 {
         // ── 1.0: LUXURIOUS TRUE-COLOR FROSTED GLASSMORPHISM ──
         // Pure backdrop diffusion, 100% true backdrop color, zero fake white tint or contrast wash
@@ -1967,14 +1969,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             base_surface = col + vec3<f32>(lit_highlight) - vec3<f32>(shadow_meniscus);
         }
     } else {
-        // ── DARK / VIBRANT BACKDROP (e.g. Ferns, Retro, Pitch Black): LIT SPECULAR + OPTICAL FROST ──
-        // Pure crystal-clear glass with directional angled top-left specular rim (zero full border)
+        // ── DARK / VIBRANT BACKDROP (e.g. Ferns, Retro, Pitch Black): SILKY DARK LIQUID GLASS ──
+        // Refined specular rim (no harsh wireframe outline) + subtle optical depth & top sheen.
         let digit_spec_boost = select(1.0, 1.85, is_liquid_text);
-        let water_caustic = water_edge_caustic * (0.36 + 0.48 * light_facing) * top_flush + water_glint * 0.38;
-        let dark_spec = (spec_line * 0.78 + water_caustic) * digit_spec_boost * effective_rim_boost;
-        let dark_rim = smoothstep(1.6, 0.0, depth) * (0.58 * light_facing + 0.12 * pow(shadow_facing, 2.5)) * top_flush * effective_rim_boost;
-        let panel_col = col;
-        let glass_sheen = vec3<f32>(0.0);
+        let spec_scale = select(0.38, 0.78, is_liquid_text);
+        let rim_lit = select(0.24, 0.58, is_liquid_text);
+        let rim_shd = select(0.08, 0.12, is_liquid_text);
+        let water_caustic = water_edge_caustic * (0.30 + 0.42 * light_facing) * top_flush + water_glint * 0.32;
+        let dark_spec = (spec_line * spec_scale + water_caustic) * digit_spec_boost * effective_rim_boost;
+        let dark_rim = smoothstep(1.5, 0.0, depth) * (rim_lit * light_facing + rim_shd * pow(shadow_facing, 2.2)) * top_flush * effective_rim_boost;
+        let sheen_grad = clamp(0.5 - local_px.y / max(half_size.y * 2.0, 1.0), 0.0, 1.0);
+        let panel_col = select(col * 0.86, col, is_liquid_text);
+        let glass_sheen = select(vec3<f32>(0.022 * sheen_grad + 0.010), vec3<f32>(0.0), is_liquid_text);
 
         // Crystalline 3D liquid glass transmission:
         // Pure transparent crystal interior with razor-crisp gleaming Fresnel contour on dark wallpapers
