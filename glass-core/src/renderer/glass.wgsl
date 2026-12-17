@@ -71,10 +71,10 @@ fn ripple_scale() -> f32 {
 }
 
 fn ripple_front(age: f32) -> f32 {
-    return age * 1540.0;
+    return age * 1600.0;
 }
 
-const RIPPLE_LEAD: f32 = 135.0;
+const RIPPLE_LEAD: f32 = 128.0;
 
 @vertex
 fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> VertexOutput {
@@ -1608,7 +1608,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // Full-Screen Underwater Touch Wave Pass (Element type 29.0):
-    // Intermediary crystal water packet: smooth leading/trailing cutoff with subtle capillary & inner wake.
+    // Smooth leading crest and soft trailing wave; outside the packet live desktop shows untouched.
     if params.padding >= 28.5 && params.padding <= 29.5 {
         let age = max(params.tint.x, 0.0);
         let fade = clamp(params.tint.y, 0.0, 1.0);
@@ -1619,31 +1619,26 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let delta = (uv - params.pointer_pos) * params.surface_size / scale;
         let r = length(delta);
         let d = r - ripple_front(age);
-        if d <= -340.0 || d >= RIPPLE_LEAD {
+        if d <= -320.0 || d >= RIPPLE_LEAD {
             return vec4<f32>(0.0);
         }
 
         let dir = delta / max(r, 1e-4);
-        let envelope = smoothstep(-340.0, -65.0, d) * (1.0 - smoothstep(0.0, RIPPLE_LEAD, d));
+        let envelope = smoothstep(-320.0, -58.0, d) * (1.0 - smoothstep(0.0, RIPPLE_LEAD, d));
         let intensity = select(1.0, params.tint.z, params.tint.z > 0.01);
-        let radial_atten = inverseSqrt(1.0 + r * 0.0028);
-
-        let swell = -cos(d * 0.036 - age * 0.45) * 0.92;
-        let capillary = -sin(d * 0.072 - age * 1.2) * 0.14 * exp(-abs(d) * 0.006);
-        let inner_wake = sin(r * 0.068 - age * 11.0) * exp(-r * 0.012) * exp(-age * 3.8) * 0.28;
-        let wave_slope_scalar = (envelope * (swell + capillary) + inner_wake) * smoothstep(0.0, 20.0, r) * radial_atten * intensity;
-        let wave_curv = (envelope * (sin(d * 0.036 - age * 0.45) * 0.85 + cos(d * 0.072 - age * 1.2) * 0.18)
-            + cos(r * 0.068 - age * 11.0) * exp(-r * 0.012) * exp(-age * 3.8) * 0.22)
-            * radial_atten * intensity;
+        let strength = intensity * envelope * smoothstep(0.0, 22.0, r) * inverseSqrt(1.0 + r * 0.0028);
+        let phase = d * 0.036;
+        let wave_slope_scalar = -cos(phase) * strength;
+        let wave_curv = sin(phase) * strength;
 
         let slope_mag = abs(wave_slope_scalar);
         if slope_mag <= 0.004 {
             return vec4<f32>(0.0);
         }
 
-        let amp_px = select(32.5, params.refraction_strength, params.refraction_strength >= 1.0);
+        let amp_px = select(30.5, params.refraction_strength, params.refraction_strength >= 1.0);
         let off_uv = (-dir * wave_slope_scalar * amp_px * scale * fade) / params.surface_size;
-        let fringe = clamp(params.dispersion, 0.0, 1.0) * 0.50;
+        let fringe = clamp(params.dispersion, 0.0, 1.0) * 0.45;
         let uv_r = clamp(uv + off_uv * (1.0 + fringe), vec2<f32>(0.001), vec2<f32>(0.999));
         let uv_g = clamp(uv + off_uv, vec2<f32>(0.001), vec2<f32>(0.999));
         let uv_b = clamp(uv + off_uv * (1.0 - fringe), vec2<f32>(0.001), vec2<f32>(0.999));
@@ -1658,7 +1653,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let spec = pow(max(dot(n3, half_vec), 0.0), 38.0) * smoothstep(0.05, 0.55, slope_mag) * fade;
         let crest_caustic = clamp(wave_curv * 0.18, -0.04, 0.22) * fade;
         let crystal_col = vec3<f32>(refr_r, refr_g, refr_b) + vec3<f32>(spec * 0.72 + crest_caustic);
-        let alpha = clamp((smoothstep(0.004, 0.11, slope_mag) * 0.96 + spec * 1.1) * fade, 0.0, 1.0);
+        let alpha = clamp((smoothstep(0.004, 0.125, slope_mag) * 0.96 + spec * 1.1) * fade, 0.0, 1.0);
         return vec4<f32>(crystal_col * alpha, alpha);
     }
     
@@ -1902,15 +1897,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var col: vec3<f32>;
 
     if style_mode >= 1.5 {
-        // ── 2.0: TRUE COLOR LIQUID GLASS ──
-        // Crisp Snell refraction at the bevel rim, with gentle interior micro-frost
-        // so busy wallpapers never cut through UI text.
+        // ── 2.0: PURE LIQUID GLASS WITH SUBTLE INTERIOR BLUR ──
+        // Pure true-color glass: sharp Snell refraction at the bevel rim,
+        // gentle interior blur so text reads cleanly without any artificial background fill.
         let text_blur_r = select(10.0, 15.0, effective_light > 0.5);
-        let panel_blur_r = max(clamp(params.blur_radius, 0.0, 48.0), 14.0);
+        let panel_blur_r = max(clamp(params.blur_radius, 0.0, 48.0), 9.0);
         let cur_radius = select(panel_blur_r, text_blur_r, is_liquid_text);
         let frosted_col = sample_frost_blur(uv + off_uv, cur_radius);
         let interior_mask = smoothstep(0.0, bezel * 0.85, depth);
-        let panel_mix = clamp(cur_radius / 32.0, 0.28, 0.65) * interior_mask;
+        let panel_mix = clamp(cur_radius / 28.0, 0.28, 0.55) * interior_mask;
         let text_mix = select(0.42, 0.55, effective_light > 0.5);
         let blur_mix = select(panel_mix, text_mix, is_liquid_text);
         col = mix(sharp_col, frosted_col, blur_mix);
@@ -1966,14 +1961,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let glass_grounding = smoothstep(0.0, 4.8, depth) * (0.10 + 0.12 * bright_boost);
             base_surface = col + vec3<f32>(inset_glint) - vec3<f32>(meniscus_360 + glass_grounding);
         } else {
-            // Per-pixel adaptive luminous glass veil: stays transparent on bright walls,
-            // lifts dark silhouettes behind light cards so pure black ink always reads cleanly.
-            let col_luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
-            let adaptive_lift = 0.14 + clamp((0.52 - col_luma) / 0.52, 0.0, 1.0) * 0.58;
-            let glazed_col = mix(col, vec3<f32>(0.96, 0.97, 0.99), adaptive_lift);
             let lit_highlight = (spec_line * 0.32 + water_edge_caustic * 0.26 + water_glint * 0.28) * effective_rim_boost;
             let shadow_meniscus = smoothstep(1.8, 0.0, depth) * pow(shadow_facing, 2.0) * 0.075 * top_flush;
-            base_surface = glazed_col + vec3<f32>(lit_highlight) - vec3<f32>(shadow_meniscus);
+            base_surface = col + vec3<f32>(lit_highlight) - vec3<f32>(shadow_meniscus);
         }
     } else {
         // ── DARK / VIBRANT BACKDROP (e.g. Ferns, Retro, Pitch Black): LIT SPECULAR + OPTICAL FROST ──
@@ -1982,9 +1972,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let water_caustic = water_edge_caustic * (0.36 + 0.48 * light_facing) * top_flush + water_glint * 0.38;
         let dark_spec = (spec_line * 0.78 + water_caustic) * digit_spec_boost * effective_rim_boost;
         let dark_rim = smoothstep(1.6, 0.0, depth) * (0.58 * light_facing + 0.12 * pow(shadow_facing, 2.5)) * top_flush * effective_rim_boost;
-        let col_luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let adaptive_smoke = select(0.14 + clamp((col_luma - 0.18) / 0.65, 0.0, 1.0) * 0.58, 0.0, is_liquid_text);
-        let panel_col = mix(col, vec3<f32>(0.04, 0.05, 0.07), adaptive_smoke);
+        let panel_col = col;
         let glass_sheen = vec3<f32>(0.0);
 
         // Crystalline 3D liquid glass transmission:
