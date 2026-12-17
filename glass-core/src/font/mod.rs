@@ -2,7 +2,7 @@
 //!
 //! Measurement and rendering use the same font metrics.
 
-use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
+use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont, VariableFont};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 mod icons;
@@ -26,6 +26,7 @@ static GLOBAL_FONT_SCALE: AtomicU32 = AtomicU32::new(1.24f32.to_bits());
 
 const FONT_BOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-Bold.ttf");
 const FONT_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
+const DISPLAY_FACE: &[u8] = include_bytes!("../../assets/fonts/Inter-Variable.ttf");
 const FONT_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/Inter-Medium.ttf");
 const FONT_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
 
@@ -39,6 +40,7 @@ pub enum FontWeight {
 
 pub struct UIFont {
     bold: FontRef<'static>,
+    display: FontRef<'static>,
     semibold: FontRef<'static>,
     medium: FontRef<'static>,
     regular: FontRef<'static>,
@@ -55,7 +57,11 @@ impl Default for UIFont {
 
 impl UIFont {
     pub fn new() -> Self {
+        let mut display = FontRef::try_from_slice(DISPLAY_FACE).expect("Embedded Inter Variable");
+        display.set_variation(b"opsz", 32.0);
+        display.set_variation(b"wght", 340.0);
         Self {
+            display,
             bold: FontRef::try_from_slice(FONT_BOLD).expect("Valid Inter-Bold font"),
             semibold: FontRef::try_from_slice(FONT_SEMIBOLD).expect("Valid Inter-SemiBold font"),
             medium: FontRef::try_from_slice(FONT_MEDIUM).expect("Valid Inter-Medium font"),
@@ -82,50 +88,67 @@ impl UIFont {
         {
             return cx;
         }
-        let weight = FontWeight::Regular;
-        let font = self.get_font(weight);
+        // Set display figures by visible ink bounds. Font side bearings
+        // would otherwise leave uneven spaces around the colon and ones.
+        let font = &self.display;
         let unit = font.as_scaled(100.0);
         let cap = unit
             .outline_glyph(unit.scaled_glyph('H'))
             .unwrap()
             .px_bounds()
             .height();
-        let px = cap_height * 100.0 / cap / Self::global_scale();
-        let span = self.measure_text(text, px, weight);
+        let em = cap_height * 100.0 / cap;
+        let gap = cap_height * 0.065;
+        let mut pen = 16.0;
+        let mut glyphs = Vec::new();
+        for ch in text.chars() {
+            let scale = if ch == ':' {
+                PxScale::from(em * 0.76)
+            } else {
+                PxScale {
+                    x: em * 0.77,
+                    y: em,
+                }
+            };
+            let mut glyph = font.as_scaled(scale).scaled_glyph(ch);
+            let Some(outline) = font.outline_glyph(glyph.clone()) else {
+                pen += cap_height * 0.22;
+                continue;
+            };
+            let bounds = outline.px_bounds();
+            glyph.position = point(
+                pen - bounds.min.x,
+                16.0 + (cap_height - bounds.height()) * 0.5 - bounds.min.y,
+            );
+            pen += bounds.width() + gap;
+            glyphs.push(glyph);
+        }
+        let span = (pen - 16.0 - gap).max(0.0);
         let w = span.ceil() as usize + 32;
         let h = cap_height.ceil() as usize + 32;
-        let mut mask = vec![0; w * h * 4];
-        let mut pen = 16.0;
-        for ch in text.chars() {
-            // The colon normally aligns to lowercase letters. Center it
-            // optically between the cap-height clock figures instead.
-            let baseline = if ch == ':' {
-                cap_height * 0.86
-            } else {
-                cap_height
-            };
-            pen = self.draw_text(
-                &mut mask,
-                w as u32,
-                h as u32,
-                ch.encode_utf8(&mut [0; 4]),
-                pen,
-                16.0 + baseline,
-                px,
-                [255; 4],
-                weight,
-            );
+        let mut mask = vec![0u8; w * h];
+        for glyph in glyphs {
+            if let Some(outline) = font.outline_glyph(glyph) {
+                let origin = outline.px_bounds().min;
+                outline.draw(|x, y, coverage| {
+                    let x = origin.x as i32 + x as i32;
+                    let y = origin.y as i32 + y as i32;
+                    if (0..w as i32).contains(&x) && (0..h as i32).contains(&y) {
+                        mask[y as usize * w + x as usize] = (coverage * 255.0).round() as u8;
+                    }
+                });
+            }
         }
         let mut dist = vec![16.0_f32; w * h];
         // Seed the outline with fractional coverage and propagate distance
         // in both directions using horizontal, vertical and diagonal steps.
         for i in w + 1..w * (h - 1) - 1 {
-            let alpha = mask[i * 4 + 3];
+            let alpha = mask[i];
             if alpha != 0 && alpha != 255 {
                 dist[i] = (alpha as f32 / 255.0 - 0.5).abs();
             } else if [i - 1, i + 1, i - w, i + w]
                 .iter()
-                .any(|j| (mask[j * 4 + 3] >= 128) != (alpha >= 128))
+                .any(|j| (mask[*j] >= 128) != (alpha >= 128))
             {
                 dist[i] = 0.5;
             }
@@ -149,16 +172,12 @@ impl UIFont {
                 continue;
             }
             let idx = (y as usize * width as usize + x as usize) * 4;
-            let signed = if mask[i * 4 + 3] >= 128 {
-                distance
-            } else {
-                -distance
-            };
+            let signed = if mask[i] >= 128 { distance } else { -distance };
             if buf[idx + 3] == 0 {
                 // R supplies lens depth. G preserves the original outline
                 // coverage independently of distance quantization.
                 buf[idx] = (128.0 + signed * 8.0).round() as u8;
-                buf[idx + 1] = mask[i * 4 + 3];
+                buf[idx + 1] = mask[i];
             }
         }
         cx + span * 0.5
@@ -319,7 +338,7 @@ impl UIFont {
         let is_dark_ink =
             (color[0] as u32 * 299 + color[1] as u32 * 587 + color[2] as u32 * 114) < 115_000;
         // Dark ink gets gentle stem preservation; light ink slightly trims dark-mode bloom.
-        let gamma_exp = if is_dark_ink { 0.88f32 } else { 1.04f32 };
+        let gamma_exp = if is_dark_ink { 0.94f32 } else { 1.42f32 };
 
         for ch in text.chars() {
             let glyph = scaled.scaled_glyph(ch);
@@ -1755,6 +1774,24 @@ impl UIFont {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clock_ink_stays_centered_across_hour_rollover() {
+        let font = UIFont::new();
+        let mut pixels = vec![0; 600 * 220 * 4];
+        for time in ["9:59", "10:00", "11:11", "12:08"] {
+            pixels.fill(0);
+            font.draw_lens_text(&mut pixels, [600, 220], [300.0, 110.0], time, 158.0);
+            let (mut left, mut right) = (600, 0);
+            for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+                if pixel[1] > 127 {
+                    left = left.min(i % 600);
+                    right = right.max(i % 600);
+                }
+            }
+            assert!(right > left && (left + right).abs_diff(599) <= 3, "{time}");
+        }
+    }
 
     #[test]
     fn lens_keeps_partial_coverage_and_existing_ink() {
