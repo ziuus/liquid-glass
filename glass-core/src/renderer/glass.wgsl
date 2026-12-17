@@ -791,6 +791,8 @@ fn get_liquid_digit_bounds(dig: u32) -> vec2<f32> {
     return vec2<f32>(-2.5, 2.5);
 }
 
+const CLOCK_STROKE_RADIUS: f32 = 8.5;
+
 fn eval_liquid_text_sdf(p: vec2<f32>, tint: vec4<f32>) -> f32 {
     let hr = tint.x;
     let mn = tint.y;
@@ -806,7 +808,7 @@ fn eval_liquid_text_sdf(p: vec2<f32>, tint: vec4<f32>) -> f32 {
 
     // Scale 12.0 produces heroic Apple OS lockscreen proportions (~120px tall digits)
     let scale = 12.0;
-    let cyl_r = 11.0;
+    let cyl_r = CLOCK_STROKE_RADIUS;
     let gap = 10.0;
     let gap_col = 14.0;
     let col_r = 8.0;
@@ -844,7 +846,6 @@ fn eval_liquid_text_sdf(p: vec2<f32>, tint: vec4<f32>) -> f32 {
     let d_m0 = draw_apple_digit(p_c - vec2<f32>(m0_x, 0.0), m_tens, scale);
     let d_m1 = draw_apple_digit(p_c - vec2<f32>(m1_x, 0.0), m_ones, scale);
 
-    // Thick rounded cylindrical liquid glass cross-section (11.0px radius)
     let d_time = min(min(d_h0, d_h1), min(d_col, min(d_m0, d_m1))) - cyl_r;
     return d_time;
 }
@@ -1804,7 +1805,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let refract_dir = eff_grad;
 
     // Zero-slope displacement profile flat at both ends (eliminates slope jump / kink at bezel boundary)
-    let lens_profile = 1.0 - smoothstep(0.0, 1.0, t);
+    // On type, the deflection must reach zero at the stroke center.
+    // Otherwise opposing normals split the image into two visible halves.
+    let lens_profile = select(1.0 - smoothstep(0.0, 1.0, t),
+        1.0 - smoothstep(0.0, CLOCK_STROKE_RADIUS, depth), is_liquid_text);
 
     let thickness = select(15.0, params.refraction_strength, params.refraction_strength >= 1.0);
 
@@ -1819,7 +1823,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         dome_disp_px = -dome_norm * (1.0 - r_sq * 0.45) * (min(half_size.x, half_size.y) * dome_curve) * dome_weight;
     }
 
-    let off_px = (refract_dir * (thickness * lens_profile) + dome_disp_px + water_disp_px) * top_flush;
+    let bend = select(thickness, min(thickness * 0.38, 10.0), is_liquid_text);
+    let off_px = (refract_dir * (bend * lens_profile) + dome_disp_px + water_disp_px) * top_flush;
     let off_uv = off_px / params.surface_size;
 
     let debug_mode = params._pad.y;
@@ -1897,6 +1902,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
+    // Text-heavy sheets need a quieter backdrop than the icon dock.
+    let sheet = select(smoothstep(15.0, 60.0, min(half_size.x, half_size.y)), 0.0, is_bottom_dock);
     var col: vec3<f32>;
 
     if style_mode >= 1.5 {
@@ -1906,15 +1913,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let text_blur_r = clamp(params.blur_radius * 0.4, 4.0, 18.0);
         if is_liquid_text {
             let frosted_txt = sample_frost_blur(uv + off_uv, text_blur_r);
-            let text_mix = mix(0.14, 0.52, smoothstep(0.0, 8.0, depth));
+            let text_mix = mix(0.24, 0.72, smoothstep(0.0, 5.0, depth));
             col = mix(sharp_col, frosted_txt, text_mix);
         } else {
             // Resolve the bent image at the lip before diffusing the interior.
             // Zero selects automatic diffusion, scaled down for compact controls.
-            let auto_radius = min(9.0, panel_limit * 0.65);
+            let auto_radius = min(mix(11.0, 27.0, sheet), panel_limit * 1.35);
             let radius = select(auto_radius, min(params.blur_radius, 48.0), params.blur_radius > 0.0);
-            let body = smoothstep(0.0, 0.85, t);
-            let sample_uv = uv + off_uv * mix(0.76, 0.45, body);
+            let body = smoothstep(0.0, 0.62, t);
+            let sample_uv = uv + off_uv * mix(0.67, 0.26, body);
             let frost = sample_frost_blur(sample_uv, radius * mix(0.12, 1.0, body));
             let detail = smoothstep(0.08, 0.42, length(sharp_col - frost));
             let diffuse = sample_frost_blur(sample_uv, min(radius * 1.65, 48.0));
@@ -1967,15 +1974,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let luminance = dot(ambient, vec3<f32>(0.2126, 0.7152, 0.0722));
         let transition = select(0.22, 0.045, params.contrast_mode == 1.0);
         let daylight = smoothstep(threshold - transition, threshold + transition, luminance);
-        let crest = 1.0 - smoothstep(0.45, 2.0, depth);
+        let crest = 1.0 - smoothstep(0.65, 2.3, depth);
         let bevel_light = smoothstep(0.5, 2.0, depth) * (1.0 - smoothstep(2.0, 6.0, depth));
         let key = glint_power * params.specular_strength;
         let reflection = crest * (0.24 + key * 0.58 + shadow_facing * 0.18)
             + bevel_light * key * 0.15;
-        let absorption = daylight * (0.16 + bevel_light * (0.16 + shadow_facing * 0.24));
-        let glow = (1.0 - daylight) * (0.07 + 0.28 * clamp(params.inner_glow, 0.0, 1.0));
-        let transmission = mix(col, max(col, ambient), 0.18) * (1.0 - absorption);
-        base_surface = mix(transmission, vec3<f32>(1.0),
+        let core = smoothstep(0.0, 5.0, depth);
+        let glow = mix(0.145, 0.075, daylight) + 0.25 * clamp(params.inner_glow, 0.0, 1.0);
+        let transmission = mix(col, ambient, 0.38 * core);
+        let shade = daylight * (0.12 + 0.26 * shadow_facing) * bevel_light;
+        base_surface = mix(transmission * (1.0 - shade), vec3<f32>(1.0),
             clamp(glow + reflection * effective_rim_boost, 0.0, 1.0));
     } else if style_mode >= 1.5 {
         // A narrow reflection and a wider inset shadow separate the lens
@@ -1986,10 +1994,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let crest = 1.0 - smoothstep(0.35, 1.85, depth);
         let inset = smoothstep(0.4, 1.8, depth) * (1.0 - smoothstep(1.8, 5.0, depth));
         let shade = inset * (0.035 + 0.13 * shadow_facing) * top_flush;
-        let shine = crest * reflection * params.specular_strength * mix(0.46, 0.8, bright);
+        let shine = crest * reflection * params.specular_strength * mix(0.38, 0.54, bright);
         let highlight = (shine + water_edge_caustic * 0.24 + water_glint * 0.3) * top_flush;
-        let veil = mix(0.016, 0.085, effective_light);
-        let body_color = mix(col * mix(0.89, 1.0, effective_light), vec3<f32>(1.0), veil);
+        // Preserve wallpaper hue while limiting luminance behind foreground ink.
+        let interior = smoothstep(0.0, 4.5, depth);
+        let diffusion = sheet * interior;
+        let neutral = mix(col, vec3<f32>(luma), 0.32 * diffusion);
+        let dark = neutral * mix(0.64, 0.26, diffusion) + vec3<f32>(0.009, 0.011, 0.015);
+        let light = mix(neutral, vec3<f32>(0.98, 0.99, 1.0), mix(0.13, 0.58, diffusion));
+        let body_color = mix(dark, light, effective_light);
         base_surface = mix(body_color * (1.0 - shade), vec3<f32>(1.0),
             clamp(highlight * effective_rim_boost, 0.0, 1.0));
     } else if effective_light > 0.5 {
