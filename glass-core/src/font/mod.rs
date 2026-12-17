@@ -22,13 +22,13 @@ pub(crate) fn blend_premul_px(buf: &mut [u8], idx: usize, color: [u8; 4], cov: f
     buf[idx + 3] = (src_a + (buf[idx + 3] as u32 * inv_a + 127) / 255).min(255) as u8;
 }
 
-static GLOBAL_FONT_SCALE: AtomicU32 = AtomicU32::new(1.24f32.to_bits());
+static GLOBAL_FONT_SCALE: AtomicU32 = AtomicU32::new(1.14f32.to_bits());
 
-const FONT_BOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-Bold.ttf");
-const FONT_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
+const FONT_BOLD: &[u8] = include_bytes!("../../assets/fonts/Quicksand-Bold.ttf");
+const FONT_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Quicksand-SemiBold.ttf");
 const DISPLAY_FACE: &[u8] = include_bytes!("../../assets/fonts/Inter-Variable.ttf");
-const FONT_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/Inter-Medium.ttf");
-const FONT_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
+const FONT_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/Quicksand-Medium.ttf");
+const FONT_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Quicksand-Regular.ttf");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FontWeight {
@@ -62,10 +62,11 @@ impl UIFont {
         display.set_variation(b"wght", 340.0);
         Self {
             display,
-            bold: FontRef::try_from_slice(FONT_BOLD).expect("Valid Inter-Bold font"),
-            semibold: FontRef::try_from_slice(FONT_SEMIBOLD).expect("Valid Inter-SemiBold font"),
-            medium: FontRef::try_from_slice(FONT_MEDIUM).expect("Valid Inter-Medium font"),
-            regular: FontRef::try_from_slice(FONT_REGULAR).expect("Valid Inter-Regular font"),
+            bold: FontRef::try_from_slice(FONT_BOLD).expect("Valid Quicksand Bold font"),
+            semibold: FontRef::try_from_slice(FONT_SEMIBOLD)
+                .expect("Valid Quicksand SemiBold font"),
+            medium: FontRef::try_from_slice(FONT_MEDIUM).expect("Valid Quicksand Medium font"),
+            regular: FontRef::try_from_slice(FONT_REGULAR).expect("Valid Quicksand Regular font"),
         }
     }
 
@@ -338,7 +339,7 @@ impl UIFont {
         let is_dark_ink =
             (color[0] as u32 * 299 + color[1] as u32 * 587 + color[2] as u32 * 114) < 115_000;
         // Dark ink gets gentle stem preservation; light ink slightly trims dark-mode bloom.
-        let gamma_exp = if is_dark_ink { 0.94f32 } else { 1.42f32 };
+        let gamma_exp = if is_dark_ink { 1.0f32 } else { 1.22f32 };
 
         for ch in text.chars() {
             let glyph = scaled.scaled_glyph(ch);
