@@ -1859,10 +1859,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     sharp_col = sharp_col / wsum;
 
     // Dynamic local background luminance adaptation:
-    // Respects the surface is_light uniform, while seamlessly responding to local background luminance
+    // Panels honor the surface `is_light` contract matching their CPU text ink;
+    // frameless `is_liquid_text` numerals adapt smoothly per-pixel.
     let local_luma = dot(sharp_col, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let threshold = select(0.35, params.luminance_threshold, params.luminance_threshold > 0.01);
-    let base_effective_light = select(select(0.0, 1.0, local_luma > threshold), 1.0, is_light > 0.5);
+    let threshold = select(0.22, params.luminance_threshold, params.luminance_threshold > 0.01);
+    let base_effective_light = select(
+        select(0.0, 1.0, is_light > 0.5),
+        select(select(0.0, 1.0, local_luma > threshold), 1.0, is_light > 0.5),
+        is_liquid_text,
+    );
 
     // Contrast presets:
     // 0.0 = Auto: dynamic local luminance response
@@ -1870,7 +1875,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // 2.0 = Subtle: gentler rim
     // 3.0 = Crystalline: heightened optical reflections
     var effective_light = base_effective_light;
-    if params.contrast_mode > 0.5 && params.contrast_mode < 1.5 {
+    if is_liquid_text && params.contrast_mode > 0.5 && params.contrast_mode < 1.5 {
         effective_light = select(0.0, 1.0, local_luma > threshold);
     }
 
@@ -1898,16 +1903,17 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     if style_mode >= 1.5 {
         // ── 2.0: TRUE COLOR LIQUID GLASS ──
-        // Crystal-clear optical Snell refraction on panels when blur_radius == 0.0
-        let text_blur_r = select(10.0, 12.0, effective_light > 0.5);
-        let cur_radius = select(clamp(params.blur_radius, 0.0, 48.0), text_blur_r, is_liquid_text);
-        if cur_radius > 0.5 {
-            let frosted_col = sample_frost_blur(uv + off_uv, cur_radius);
-            let blur_mix = select(clamp(cur_radius / 26.0, 0.0, 0.65), 0.42, is_liquid_text);
-            col = mix(sharp_col, frosted_col, blur_mix);
-        } else {
-            col = sharp_col;
-        }
+        // Crisp Snell refraction at the bevel rim, with gentle interior micro-frost
+        // so busy wallpapers never cut through UI text.
+        let text_blur_r = select(10.0, 15.0, effective_light > 0.5);
+        let panel_blur_r = max(clamp(params.blur_radius, 0.0, 48.0), 14.0);
+        let cur_radius = select(panel_blur_r, text_blur_r, is_liquid_text);
+        let frosted_col = sample_frost_blur(uv + off_uv, cur_radius);
+        let interior_mask = smoothstep(0.0, bezel * 0.85, depth);
+        let panel_mix = clamp(cur_radius / 32.0, 0.28, 0.65) * interior_mask;
+        let text_mix = select(0.42, 0.55, effective_light > 0.5);
+        let blur_mix = select(panel_mix, text_mix, is_liquid_text);
+        col = mix(sharp_col, frosted_col, blur_mix);
     } else if style_mode >= 0.5 {
         // ── 1.0: LUXURIOUS TRUE-COLOR FROSTED GLASSMORPHISM ──
         // Pure backdrop diffusion, 100% true backdrop color, zero fake white tint or contrast wash
@@ -1954,15 +1960,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         if is_liquid_text {
             // Pure clear crystal silhouette on bright wallpapers (zero color shade):
             // Crisp 360-degree refractive meniscus contour + neutral optical depth scaled for sunlit areas.
-            let bright_boost = smoothstep(0.35, 0.88, local_luma);
-            let meniscus_360 = smoothstep(2.2, 0.0, depth) * (0.28 + 0.30 * pow(shadow_facing, 1.35) + 0.10 * bright_boost) * effective_rim_boost;
-            let inset_glint = smoothstep(1.3, 2.7, depth) * smoothstep(5.5, 2.7, depth) * pow(light_facing, 1.8) * (0.34 * (1.0 - 0.35 * bright_boost)) * effective_rim_boost;
-            let glass_grounding = smoothstep(0.0, 4.8, depth) * (0.07 + 0.07 * bright_boost);
+            let bright_boost = smoothstep(0.30, 0.86, local_luma);
+            let meniscus_360 = smoothstep(2.3, 0.0, depth) * (0.34 + 0.32 * pow(shadow_facing, 1.35) + 0.14 * bright_boost) * effective_rim_boost;
+            let inset_glint = smoothstep(1.3, 2.7, depth) * smoothstep(5.5, 2.7, depth) * pow(light_facing, 1.8) * (0.32 * (1.0 - 0.40 * bright_boost)) * effective_rim_boost;
+            let glass_grounding = smoothstep(0.0, 4.8, depth) * (0.10 + 0.12 * bright_boost);
             base_surface = col + vec3<f32>(inset_glint) - vec3<f32>(meniscus_360 + glass_grounding);
         } else {
+            // Per-pixel adaptive luminous glass veil: stays transparent on bright walls,
+            // lifts dark silhouettes behind light cards so pure black ink always reads cleanly.
+            let col_luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
+            let adaptive_lift = 0.14 + clamp((0.52 - col_luma) / 0.52, 0.0, 1.0) * 0.58;
+            let glazed_col = mix(col, vec3<f32>(0.96, 0.97, 0.99), adaptive_lift);
             let lit_highlight = (spec_line * 0.32 + water_edge_caustic * 0.26 + water_glint * 0.28) * effective_rim_boost;
             let shadow_meniscus = smoothstep(1.8, 0.0, depth) * pow(shadow_facing, 2.0) * 0.075 * top_flush;
-            base_surface = col + vec3<f32>(lit_highlight) - vec3<f32>(shadow_meniscus);
+            base_surface = glazed_col + vec3<f32>(lit_highlight) - vec3<f32>(shadow_meniscus);
         }
     } else {
         // ── DARK / VIBRANT BACKDROP (e.g. Ferns, Retro, Pitch Black): LIT SPECULAR + OPTICAL FROST ──
@@ -1971,6 +1982,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let water_caustic = water_edge_caustic * (0.36 + 0.48 * light_facing) * top_flush + water_glint * 0.38;
         let dark_spec = (spec_line * 0.78 + water_caustic) * digit_spec_boost * effective_rim_boost;
         let dark_rim = smoothstep(1.6, 0.0, depth) * (0.58 * light_facing + 0.12 * pow(shadow_facing, 2.5)) * top_flush * effective_rim_boost;
+        let col_luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let adaptive_smoke = select(0.14 + clamp((col_luma - 0.18) / 0.65, 0.0, 1.0) * 0.58, 0.0, is_liquid_text);
+        let panel_col = mix(col, vec3<f32>(0.04, 0.05, 0.07), adaptive_smoke);
         let glass_sheen = vec3<f32>(0.0);
 
         // Crystalline 3D liquid glass transmission:
@@ -2005,7 +2019,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
             inner_luma_core = crystal_tint * (core_glow + cyl_diffuse) + light_guide + vec3<f32>(fresnel_360) + shadow_grounding;
         }
-        base_surface = col + glass_sheen + vec3<f32>(dark_spec + dark_rim) + inner_luma_core;
+        base_surface = panel_col + glass_sheen + vec3<f32>(dark_spec + dark_rim) + inner_luma_core;
     }
 
     let app = render_element_appearance(local_px, half_size, params.padding, params.tint.y, params.time, params.tint, effective_light);
