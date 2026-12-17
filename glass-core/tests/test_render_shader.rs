@@ -779,16 +779,8 @@ fn test_render_calibration_snapshots() {
             ..Default::default()
         });
 
-        let out_dir_buf = {
-            let brain = std::path::Path::new(
-                "/home/zius/.gemini/antigravity-cli/brain/64634fbc-40f0-4ff7-b05d-73575fd4890c",
-            );
-            if brain.exists() {
-                brain.to_path_buf()
-            } else {
-                std::env::temp_dir()
-            }
-        };
+        let out_dir_buf = std::env::temp_dir().join("glass-core-calibration");
+        std::fs::create_dir_all(&out_dir_buf).unwrap();
         let out_dir = out_dir_buf.to_string_lossy();
 
         // 1. Clock widget crop: 392x290 at (0, 28) - Production settings (bezel 22, thickness 24, disp 0.28)
@@ -910,6 +902,45 @@ fn test_render_calibration_snapshots() {
             &sampler,
             &rings_crop,
             &cfg_rings_prod_0,
+        )
+        .await;
+
+        // Diagonals crossing the dock reveal edge bending and interior diffusion.
+        let mut stripes = Vec::new();
+        for y in 0..128 {
+            for x in 0..640 {
+                let phase = (x + y) as f32 * 0.049;
+                let v = 0.5 + 0.5 * phase.sin();
+                stripes.extend_from_slice(&[
+                    (30.0 + 210.0 * v) as u8,
+                    (50.0 + 120.0 * (phase * 0.5).cos().abs()) as u8,
+                    (245.0 - 150.0 * v) as u8,
+                    255,
+                ]);
+            }
+        }
+        let dock = RenderTestConfig {
+            width: 640,
+            height: 128,
+            bounds: [0.05, 30.0 / 128.0, 0.9, 68.0 / 128.0],
+            thickness: 14.0,
+            bevel: 14.0,
+            corner_radius: 24.0,
+            out_path: &format!("{out_dir}/dock.png"),
+            ..cfg_rings_prod_0
+        };
+        run_render_custom(
+            &device,
+            &queue,
+            &render_pipeline,
+            &params_bind_group_layout,
+            &bg_bind_group_layout,
+            &sampler,
+            &stripes,
+            &dock,
+            28.0,
+            [0.0, 0.0, 1.0, 0.0],
+            None,
         )
         .await;
 

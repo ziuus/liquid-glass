@@ -718,22 +718,23 @@ fn draw_apple_digit(p: vec2<f32>, dig: u32, scale: f32) -> f32 {
         case 2u: {
             // Top circular arch, diagonal sweep, bottom bar
             let base = dist_segment(q, vec2<f32>(-2.4, 5.0), vec2<f32>(2.4, 5.0));
-            let diag = dist_segment(q, vec2<f32>(2.4, -1.6), vec2<f32>(-2.4, 5.0));
-            let arch = abs(length(q - vec2<f32>(0.0, -2.4)) - 2.4);
-            let arch_clipped = select(999.0, arch, q.y <= -1.6 || (q.x >= 0.0 && q.y <= -0.4));
+            // End the arc at the tangent to the diagonal. The adjacent
+            // segments supply round caps beyond the angular range.
+            let v = q - vec2<f32>(0.0, -2.4);
+            let tangent = vec2<f32>(0.80968, 0.5868);
+            let diag = dist_segment(q, 2.4 * tangent - vec2<f32>(0.0, 2.4), vec2<f32>(-2.4, 5.0));
+            let on_arc = v.y <= 0.0 || v.x * tangent.y >= v.y * tangent.x;
+            let arch = select(999.0, abs(length(v) - 2.4), on_arc);
             let hook = dist_segment(q, vec2<f32>(-2.4, -2.4), vec2<f32>(-2.4, -1.6));
-            d = min(min(base, diag), min(arch_clipped, hook));
+            d = min(min(base, diag), min(arch, hook));
         }
         case 3u: {
-            // Twin graceful rounded arcs
-            let top_arch = abs(length(q - vec2<f32>(0.0, -2.5)) - 2.4);
-            let top_clipped = select(999.0, top_arch, q.x >= -0.2 && q.y <= -0.1);
-            let top_bar = dist_segment(q, vec2<f32>(-2.4, -5.0), vec2<f32>(0.0, -5.0));
-            let bot_arch = abs(length(q - vec2<f32>(0.0, 2.5)) - 2.4);
-            let bot_clipped = select(999.0, bot_arch, q.x >= -0.6 && q.y >= 0.0);
-            let bot_end = dist_segment(q, vec2<f32>(-2.4, 5.0), vec2<f32>(0.0, 5.0));
-            let mid_link = dist_segment(q, vec2<f32>(-0.2, 0.0), vec2<f32>(1.6, 0.0));
-            d = min(min(top_bar, top_clipped), min(min(bot_clipped, bot_end), mid_link));
+            // Clamping x gives both half-circles rounded endpoints.
+            let bowl = abs(length(vec2<f32>(max(q.x, 0.0), abs(q.y) - 2.5)) - 2.5);
+            let arc = length(vec2<f32>(min(q.x, 0.0), bowl));
+            let bars = dist_segment(vec2<f32>(q.x, abs(q.y)), vec2<f32>(-2.4, 5.0), vec2<f32>(0.0, 5.0));
+            let middle = dist_segment(q, vec2<f32>(-0.6, 0.0), vec2<f32>(0.0, 0.0));
+            d = min(arc, min(bars, middle));
         }
         case 4u: {
             // Vertical stem, crossbar, diagonal shoulder
@@ -745,17 +746,17 @@ fn draw_apple_digit(p: vec2<f32>, dig: u32, scale: f32) -> f32 {
         case 5u: {
             // Top bar, upper drop, flowing into generous circular bowl
             let top = dist_segment(q, vec2<f32>(2.4, -5.0), vec2<f32>(-2.4, -5.0));
-            let v_upper = dist_segment(q, vec2<f32>(-2.4, -5.0), vec2<f32>(-2.4, -0.6));
-            let mid = dist_segment(q, vec2<f32>(-2.4, -0.6), vec2<f32>(0.0, -0.6));
-            let bot_arch = abs(length(q - vec2<f32>(0.0, 2.4)) - 2.4);
-            let bot_clipped = select(999.0, bot_arch, q.x >= -0.6 && q.y >= -0.6);
+            let v_upper = dist_segment(q, vec2<f32>(-2.4, -5.0), vec2<f32>(-2.4, 0.0));
+            let mid = dist_segment(q, vec2<f32>(-2.4, 0.0), vec2<f32>(0.0, 0.0));
+            let bot_arch = abs(length(q - vec2<f32>(0.0, 2.5)) - 2.5);
+            let bot_clipped = select(999.0, bot_arch, q.x >= 0.0);
             let bot_end = dist_segment(q, vec2<f32>(-2.4, 5.0), vec2<f32>(0.0, 5.0));
             d = min(min(top, v_upper), min(mid, min(bot_clipped, bot_end)));
         }
         case 6u: {
             // Sweeping curved back into full circular lower loop
             let bot_loop = abs(length(q - vec2<f32>(0.0, 2.3)) - 2.5);
-            let spine = dist_segment(q, vec2<f32>(1.4, -5.0), vec2<f32>(-2.5, 2.3));
+            let spine = dist_segment(q, vec2<f32>(1.4, -5.0), vec2<f32>(-2.15, 1.02));
             d = min(bot_loop, spine);
         }
         case 7u: {
@@ -774,7 +775,7 @@ fn draw_apple_digit(p: vec2<f32>, dig: u32, scale: f32) -> f32 {
             // Precise 180-degree typographic rotational counterpart to digit 6
             // Generous circular upper bowl tangent to sweeping diagonal spine
             let top_loop = abs(length(q - vec2<f32>(0.0, -2.3)) - 2.5);
-            let spine = dist_segment(q, vec2<f32>(-1.4, 5.0), vec2<f32>(2.5, -2.3));
+            let spine = dist_segment(q, vec2<f32>(-1.4, 5.0), vec2<f32>(2.15, -1.02));
             d = min(top_loop, spine);
         }
         default: {}
@@ -1747,7 +1748,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // 2. ANALYTIC CONVEX SQUIRCLE BEZEL & 2D OUTWARD NORMAL
     // ════════════════════════════════════════════
     let depth = max(-sdf, 0.0);
-    let bezel = clamp(params.bevel, 10.0, 36.0); // 10-36px physical bezel
+    let panel_limit = max(1.0, min(half_size.x, half_size.y) * 0.48);
+    let bezel = select(clamp(params.bevel, 10.0, 36.0),
+        min(clamp(params.bevel, 1.5, 36.0), panel_limit), style_mode >= 1.5 && !is_liquid_text);
     let t = clamp(depth / bezel, 0.0, 1.0);       // 0.0 at outer edge, 1.0 where bezel ends
 
     // ════════════════════════════════════════════
@@ -1900,17 +1903,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // ── 2.0: PURE LIQUID GLASS WITH SILKY SINGLE-IMAGE OPTICAL BLUR ──
         // Never blend raw 0px sharp_col over blurred frosted_col (which causes double-image ghosting).
         // Instead, adapt the Gaussian blur radius smoothly across the panel.
-        let text_blur_r = select(10.0, 15.0, effective_light > 0.5);
-        let base_panel_r = max(clamp(params.blur_radius, 0.0, 48.0), 12.0);
-        let quick_frost = sample_frost_blur(uv + off_uv * 0.45, base_panel_r);
+        let text_blur_r = clamp(params.blur_radius * 0.4, 4.0, 18.0);
         if is_liquid_text {
             let frosted_txt = sample_frost_blur(uv + off_uv, text_blur_r);
-            let text_mix = select(0.42, 0.55, effective_light > 0.5);
+            let text_mix = mix(0.14, 0.52, smoothstep(0.0, 8.0, depth));
             col = mix(sharp_col, frosted_txt, text_mix);
         } else {
-            let local_detail = length(sharp_col - quick_frost);
-            let adaptive_r = clamp(base_panel_r + smoothstep(0.04, 0.24, local_detail) * 10.0, 10.0, 36.0);
-            col = sample_frost_blur(uv + off_uv * 0.45, adaptive_r);
+            // Resolve the bent image at the lip before diffusing the interior.
+            // Zero selects automatic diffusion, scaled down for compact controls.
+            let auto_radius = min(9.0, panel_limit * 0.65);
+            let radius = select(auto_radius, min(params.blur_radius, 48.0), params.blur_radius > 0.0);
+            let body = smoothstep(0.0, 0.85, t);
+            let sample_uv = uv + off_uv * mix(0.76, 0.45, body);
+            let frost = sample_frost_blur(sample_uv, radius * mix(0.12, 1.0, body));
+            let detail = smoothstep(0.08, 0.42, length(sharp_col - frost));
+            let diffuse = sample_frost_blur(sample_uv, min(radius * 1.65, 48.0));
+            col = mix(frost, diffuse, body * detail);
         }
     } else if style_mode >= 0.5 {
         // ── 1.0: LUXURIOUS TRUE-COLOR FROSTED GLASSMORPHISM ──
@@ -1952,6 +1960,38 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let edge_rim = smoothstep(1.5, 0.0, depth) * 0.08 * top_flush;
             base_surface = vec3<f32>(0.0, 0.0, 0.0) + vec3<f32>(edge_rim);
         }
+    } else if style_mode >= 1.5 && is_liquid_text {
+        // Use the undistorted backdrop for contrast so a bright refracted
+        // stripe cannot flip the lighting halfway through a numeral.
+        let ambient = sample_frost_blur(uv, 14.0);
+        let luminance = dot(ambient, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let transition = select(0.22, 0.045, params.contrast_mode == 1.0);
+        let daylight = smoothstep(threshold - transition, threshold + transition, luminance);
+        let crest = 1.0 - smoothstep(0.45, 2.0, depth);
+        let bevel_light = smoothstep(0.5, 2.0, depth) * (1.0 - smoothstep(2.0, 6.0, depth));
+        let key = glint_power * params.specular_strength;
+        let reflection = crest * (0.24 + key * 0.58 + shadow_facing * 0.18)
+            + bevel_light * key * 0.15;
+        let absorption = daylight * (0.16 + bevel_light * (0.16 + shadow_facing * 0.24));
+        let glow = (1.0 - daylight) * (0.07 + 0.28 * clamp(params.inner_glow, 0.0, 1.0));
+        let transmission = mix(col, max(col, ambient), 0.18) * (1.0 - absorption);
+        base_surface = mix(transmission, vec3<f32>(1.0),
+            clamp(glow + reflection * effective_rim_boost, 0.0, 1.0));
+    } else if style_mode >= 1.5 {
+        // A narrow reflection and a wider inset shadow separate the lens
+        // from both pale and dark backdrops without outlining the entire panel.
+        let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let bright = smoothstep(0.08, 0.82, luma);
+        let reflection = glint_power + 0.48 * pow(shadow_facing, 3.0);
+        let crest = 1.0 - smoothstep(0.35, 1.85, depth);
+        let inset = smoothstep(0.4, 1.8, depth) * (1.0 - smoothstep(1.8, 5.0, depth));
+        let shade = inset * (0.035 + 0.13 * shadow_facing) * top_flush;
+        let shine = crest * reflection * params.specular_strength * mix(0.46, 0.8, bright);
+        let highlight = (shine + water_edge_caustic * 0.24 + water_glint * 0.3) * top_flush;
+        let veil = mix(0.016, 0.085, effective_light);
+        let body_color = mix(col * mix(0.89, 1.0, effective_light), vec3<f32>(1.0), veil);
+        base_surface = mix(body_color * (1.0 - shade), vec3<f32>(1.0),
+            clamp(highlight * effective_rim_boost, 0.0, 1.0));
     } else if effective_light > 0.5 {
         // ── LIGHT / WHITE BACKDROP: CRYSTALLINE SPECULAR GLINT + SHADOW-SIDE OPTICAL GROUNDING ──
         let _unused_hover = water_hover_falloff + water_hover_speed;
