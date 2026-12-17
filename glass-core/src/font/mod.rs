@@ -59,7 +59,7 @@ impl UIFont {
     pub fn new() -> Self {
         let mut display = FontRef::try_from_slice(DISPLAY_FACE).expect("Embedded Inter Variable");
         display.set_variation(b"opsz", 32.0);
-        display.set_variation(b"wght", 205.0);
+        display.set_variation(b"wght", 460.0);
         Self {
             display,
             bold: FontRef::try_from_slice(FONT_BOLD).expect("Valid Quicksand Bold font"),
