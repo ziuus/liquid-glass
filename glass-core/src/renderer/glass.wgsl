@@ -2014,11 +2014,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let crest = 1.0 - smoothstep(0.18, 1.48, depth);
         let bevel_light = smoothstep(0.5, 2.0, depth) * (1.0 - smoothstep(2.0, 6.0, depth));
         let key = glint_power * params.specular_strength;
-        let reflection = crest * (0.09 + key * 0.53 + pow(shadow_facing, 3.0) * 0.34)
-            + bevel_light * key * 0.065;
+        let reflection = crest * (0.035 + key * 0.38 + pow(shadow_facing, 3.0) * 0.23)
+            + bevel_light * key * 0.045;
         let core = smoothstep(0.0, 5.0, depth);
-        let glow = mix(0.135, 0.065, daylight) + 0.25 * clamp(params.inner_glow, 0.0, 1.0);
-        let transmission = mix(col, ambient, 0.25 * core);
+        let glow = mix(0.075, 0.035, daylight) + 0.25 * clamp(params.inner_glow, 0.0, 1.0);
+        let transmission = mix(col, ambient, 0.14 * core);
         let shade = daylight * (0.11 + 0.22 * shadow_facing) * bevel_light;
         base_surface = mix(transmission * (1.0 - shade), vec3<f32>(1.0),
             clamp(glow + reflection * effective_rim_boost, 0.0, 1.0));
