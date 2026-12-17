@@ -42,6 +42,8 @@ pub struct GlassRenderer {
     uniform_buffer: wgpu::Buffer,
     params_bind_group: wgpu::BindGroup,
     base_bg_texture: wgpu::Texture,
+    background_dirty: bool,
+    uniform_data: Vec<u8>,
     bg_texture: wgpu::Texture,
     overlay_texture: wgpu::Texture,
     bg_bind_group: wgpu::BindGroup,
@@ -373,6 +375,8 @@ impl GlassRenderer {
             uniform_buffer,
             params_bind_group,
             base_bg_texture,
+            background_dirty: true,
+            uniform_data: Vec::new(),
             bg_texture,
             overlay_texture,
             bg_bind_group,
@@ -410,6 +414,7 @@ impl GlassRenderer {
             self.surface_config.height = height;
             self.surface.configure(&self.device, &self.surface_config);
 
+            self.background_dirty = true;
             // Recreate background textures to match the new size
             let size = wgpu::Extent3d {
                 width,
@@ -493,10 +498,11 @@ impl GlassRenderer {
             - 1)
             & !(alignment - 1);
 
-        let mut uniform_data = Vec::with_capacity(surfaces.len() * padded_size as usize);
-        let mut offsets = Vec::with_capacity(surfaces.len());
+        let uniform_data = &mut self.uniform_data;
+        uniform_data.clear();
+        uniform_data.reserve(surfaces.len() * padded_size as usize);
 
-        for (i, glass) in surfaces.iter().enumerate() {
+        for glass in surfaces {
             let params = glass
                 .custom_params
                 .unwrap_or_else(|| glass.material.default_params());
@@ -559,9 +565,6 @@ impl GlassRenderer {
                 _pad2: [0.0, 0.0],
             };
 
-            let offset = i as u32 * padded_size as u32;
-            offsets.push(offset);
-
             let bytes = bytemuck::bytes_of(&uniforms);
             uniform_data.extend_from_slice(bytes);
             // Pad to alignment
@@ -570,7 +573,7 @@ impl GlassRenderer {
 
         if !uniform_data.is_empty() {
             self.queue
-                .write_buffer(&self.uniform_buffer, 0, &uniform_data);
+                .write_buffer(&self.uniform_buffer, 0, uniform_data);
         }
 
         let mut encoder = self
@@ -579,25 +582,30 @@ impl GlassRenderer {
                 label: Some("Render Encoder"),
             });
 
-        encoder.copy_texture_to_texture(
-            wgpu::ImageCopyTexture {
-                texture: &self.base_bg_texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::ImageCopyTexture {
-                texture: &self.bg_texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::Extent3d {
-                width: self.bg_texture.width(),
-                height: self.bg_texture.height(),
-                depth_or_array_layers: 1,
-            },
-        );
+        // Single-layer draws leave the sampled background intact. Empty clears
+        // do not sample it, so defer a pending restore until the next draw.
+        if self.background_dirty && !surfaces.is_empty() {
+            self.background_dirty = false;
+            encoder.copy_texture_to_texture(
+                wgpu::ImageCopyTexture {
+                    texture: &self.base_bg_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::ImageCopyTexture {
+                    texture: &self.bg_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::Extent3d {
+                    width: self.bg_texture.width(),
+                    height: self.bg_texture.height(),
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
 
         let layers = crate::geometry::overlap::find_non_overlapping_layers(surfaces);
 
@@ -625,6 +633,7 @@ impl GlassRenderer {
         } else {
             for (layer_idx, layer) in layers.iter().enumerate() {
                 if layer_idx > 0 && output.texture.format() == self.bg_texture.format() {
+                    self.background_dirty = true;
                     // Copy swapchain content to background texture so the next layer refracts it
                     encoder.copy_texture_to_texture(
                         wgpu::ImageCopyTexture {
@@ -688,7 +697,7 @@ impl GlassRenderer {
                 render_pass.set_bind_group(1, &self.bg_bind_group, &[]);
 
                 for &surface_idx in layer.iter() {
-                    let offset = offsets[surface_idx];
+                    let offset = surface_idx as u32 * padded_size as u32;
                     render_pass.set_bind_group(0, &self.params_bind_group, &[offset]);
                     render_pass.draw(0..6, 0..1);
                 }
@@ -821,6 +830,7 @@ impl GlassRenderer {
     }
 
     pub fn update_background(&mut self, width: u32, height: u32, rgba_data: &[u8]) {
+        self.background_dirty = true;
         let size = wgpu::Extent3d {
             width,
             height,

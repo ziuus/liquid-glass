@@ -1936,10 +1936,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let _unused_hover = water_hover_falloff + water_hover_speed;
         if is_liquid_text {
             // Pure clear crystal silhouette on bright wallpapers (zero color shade):
-            // 360-degree refractive meniscus contour + inset top-left bevel highlight ridge.
-            let meniscus_360 = smoothstep(1.9, 0.0, depth) * (0.20 + 0.24 * pow(shadow_facing, 1.4)) * effective_rim_boost;
-            let inset_glint = smoothstep(1.1, 2.5, depth) * smoothstep(5.5, 2.5, depth) * pow(light_facing, 1.8) * 0.36 * effective_rim_boost;
-            let glass_grounding = smoothstep(0.0, 4.5, depth) * 0.06;
+            // Crisp 360-degree refractive meniscus contour + neutral optical depth scaled for sunlit areas.
+            let bright_boost = smoothstep(0.35, 0.88, local_luma);
+            let meniscus_360 = smoothstep(2.2, 0.0, depth) * (0.28 + 0.30 * pow(shadow_facing, 1.35) + 0.10 * bright_boost) * effective_rim_boost;
+            let inset_glint = smoothstep(1.3, 2.7, depth) * smoothstep(5.5, 2.7, depth) * pow(light_facing, 1.8) * (0.34 * (1.0 - 0.35 * bright_boost)) * effective_rim_boost;
+            let glass_grounding = smoothstep(0.0, 4.8, depth) * (0.07 + 0.07 * bright_boost);
             base_surface = col + vec3<f32>(inset_glint) - vec3<f32>(meniscus_360 + glass_grounding);
         } else {
             let lit_highlight = (spec_line * 0.32 + water_edge_caustic * 0.26 + water_glint * 0.28) * effective_rim_boost;
