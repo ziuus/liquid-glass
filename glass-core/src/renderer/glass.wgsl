@@ -1897,19 +1897,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var col: vec3<f32>;
 
     if style_mode >= 1.5 {
-        // ── 2.0: PURE LIQUID GLASS WITH SUBTLE INTERIOR BLUR ──
-        // Pure true-color glass: sharp Snell refraction at the bevel rim,
-        // gentle interior blur so text reads cleanly without any artificial background fill.
+        // ── 2.0: PURE LIQUID GLASS WITH SMOOTH OPTICAL BLUR ──
+        // Smooth uniform frost across the glass surface (zero bevel ring or edge step),
+        // with detail-adaptive bokeh over busy foliage.
         let text_blur_r = select(10.0, 15.0, effective_light > 0.5);
-        let panel_blur_r = max(clamp(params.blur_radius, 0.0, 48.0), 9.0);
+        let panel_blur_r = max(clamp(params.blur_radius, 0.0, 48.0), 18.0);
         let cur_radius = select(panel_blur_r, text_blur_r, is_liquid_text);
         let frosted_col = sample_frost_blur(uv + off_uv, cur_radius);
-        let interior_mask = smoothstep(0.0, bezel * 0.85, depth);
-        // Zero-tint detail-adaptive frost: pure crystal on smooth skies/gradients,
-        // silky optical bokeh over busy leaves/branches so text stays effortless to read.
         let local_detail = length(sharp_col - frosted_col);
-        let detail_boost = smoothstep(0.04, 0.24, local_detail) * 0.38;
-        let panel_mix = clamp(cur_radius / 28.0 + detail_boost, 0.26, 0.82) * interior_mask;
+        let detail_boost = smoothstep(0.04, 0.24, local_detail) * 0.32;
+        let panel_mix = clamp(0.46 + detail_boost, 0.46, 0.82);
         let text_mix = select(0.42, 0.55, effective_light > 0.5);
         let blur_mix = select(panel_mix, text_mix, is_liquid_text);
         col = mix(sharp_col, frosted_col, blur_mix);
@@ -1965,8 +1962,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let glass_grounding = smoothstep(0.0, 4.8, depth) * (0.10 + 0.12 * bright_boost);
             base_surface = col + vec3<f32>(inset_glint) - vec3<f32>(meniscus_360 + glass_grounding);
         } else {
-            let lit_highlight = (spec_line * 0.38 + water_edge_caustic * 0.28 + water_glint * 0.28) * effective_rim_boost;
-            let shadow_meniscus = smoothstep(1.5, 0.0, depth) * (0.04 + 0.11 * pow(shadow_facing, 1.8)) * top_flush;
+            let lit_highlight = (spec_line * 0.28 + water_edge_caustic * 0.22 + water_glint * 0.24) * effective_rim_boost;
+            let shadow_meniscus = smoothstep(1.2, 0.0, depth) * pow(shadow_facing, 2.5) * 0.045 * top_flush;
             base_surface = col + vec3<f32>(lit_highlight) - vec3<f32>(shadow_meniscus);
         }
     } else {
