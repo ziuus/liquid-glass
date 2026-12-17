@@ -6,13 +6,19 @@ pub fn find_non_overlapping_layers(surfaces: &[GlassSurface]) -> Vec<Vec<usize>>
 
     for (i, surface) in surfaces.iter().enumerate() {
         let [x, y, w, h] = surface.bounds;
+        let is_ripple = (28.5..=29.5).contains(&surface.element_type);
         let mut overlaps_current = false;
 
-        for &j in current_layer.iter() {
-            let [ox, oy, ow, oh] = surfaces[j].bounds;
-            if x < ox + ow && x + w > ox && y < oy + oh && y + h > oy {
-                overlaps_current = true;
-                break;
+        if !is_ripple {
+            for &j in current_layer.iter() {
+                if (28.5..=29.5).contains(&surfaces[j].element_type) {
+                    continue;
+                }
+                let [ox, oy, ow, oh] = surfaces[j].bounds;
+                if x < ox + ow && x + w > ox && y < oy + oh && y + h > oy {
+                    overlaps_current = true;
+                    break;
+                }
             }
         }
 
