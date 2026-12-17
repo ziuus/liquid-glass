@@ -2017,11 +2017,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let reflection = crest * (0.035 + key * 0.38 + pow(shadow_facing, 3.0) * 0.23)
             + bevel_light * key * 0.045;
         let core = smoothstep(0.0, 5.0, depth);
-        let glow = mix(0.075, 0.035, daylight) + 0.25 * clamp(params.inner_glow, 0.0, 1.0);
-        let transmission = mix(col, ambient, 0.14 * core);
-        let shade = daylight * (0.11 + 0.22 * shadow_facing) * bevel_light;
-        base_surface = mix(transmission * (1.0 - shade), vec3<f32>(1.0),
-            clamp(glow + reflection * effective_rim_boost, 0.0, 1.0));
+        let glow = mix(0.075, 0.018, daylight) + 0.18 * clamp(params.inner_glow, 0.0, 1.0);
+        let transmission = mix(col, ambient, 0.12 * core)
+            * (1.0 - daylight * core * 0.40);
+        let shade = daylight * (0.26 + 0.32 * shadow_facing) * bevel_light;
+        let shadow_return = daylight * bevel_light
+            * (0.06 + 0.12 * pow(shadow_facing, 2.0));
+        let glass_body = transmission * (1.0 - shade) - vec3<f32>(shadow_return);
+        let edge_light = clamp(glow + reflection * effective_rim_boost, 0.0, 1.0);
+        base_surface = mix(glass_body, vec3<f32>(1.0), edge_light);
     } else if style_mode >= 1.5 {
         // A narrow reflection and a wider inset shadow separate the lens
         // from both pale and dark backdrops without outlining the entire panel.
