@@ -1775,7 +1775,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Real-time hydrostatic liquid meniscus + capillary rim pull around active pointer
     let ptr_active = params.pointer_pos.x > -0.5 && params.pointer_pos.x < 1.5
         && params.pointer_pos.y > -0.5 && params.pointer_pos.y < 1.5
-        && !is_liquid_text && style_mode >= 1.5;
+        && style_mode >= 1.5;
     var water_disp_px = vec2<f32>(0.0);
     var water_grad_bend = vec2<f32>(0.0);
     var water_edge_caustic = 0.0;
@@ -1840,7 +1840,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         dome_disp_px = -dome_norm * (1.0 - r_sq * 0.45) * (min(half_size.x, half_size.y) * dome_curve) * dome_weight;
     }
 
-    let bend = select(thickness, min(thickness * 0.38, 10.0), is_liquid_text);
+    let bend = select(thickness, min(thickness * 0.58, 16.0), is_liquid_text);
     // Launcher selection (27.25) travels with the CPU spring. Its lens
     // displaces only the backdrop, leaving overlay text and icons sharp.
     var row_offset = vec2<f32>(0.0);
@@ -1947,10 +1947,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // ── 2.0: PURE LIQUID GLASS WITH SILKY SINGLE-IMAGE OPTICAL BLUR ──
         // Never blend raw 0px sharp_col over blurred frosted_col (which causes double-image ghosting).
         // Instead, adapt the Gaussian blur radius smoothly across the panel.
-        let text_blur_r = clamp(params.blur_radius * 0.4, 4.0, 18.0);
+        let text_blur_r = clamp(params.blur_radius * 0.28, 2.0, 12.0);
         if is_liquid_text {
             let frosted_txt = sample_frost_blur(uv + off_uv, text_blur_r);
-            let text_mix = mix(0.24, 0.72, smoothstep(0.0, 5.0, depth));
+            let text_mix = mix(0.12, 0.46, smoothstep(0.0, 5.0, depth));
             col = mix(sharp_col, frosted_txt, text_mix);
         } else {
             // Resolve the bent image at the lip before diffusing the interior.
@@ -2063,7 +2063,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let meniscus_360 = smoothstep(2.3, 0.0, depth) * (0.34 + 0.32 * pow(shadow_facing, 1.35) + 0.14 * bright_boost) * effective_rim_boost;
             let inset_glint = smoothstep(1.3, 2.7, depth) * smoothstep(5.5, 2.7, depth) * pow(light_facing, 1.8) * (0.32 * (1.0 - 0.40 * bright_boost)) * effective_rim_boost;
             let glass_grounding = smoothstep(0.0, 4.8, depth) * (0.10 + 0.12 * bright_boost);
-            base_surface = col + vec3<f32>(inset_glint) - vec3<f32>(meniscus_360 + glass_grounding);
+            let moving_caustic = water_edge_caustic * (0.22 + 0.24 * light_facing) + water_glint * 0.46;
+            base_surface = col + vec3<f32>(inset_glint + moving_caustic) - vec3<f32>(meniscus_360 + glass_grounding);
         } else {
             let lit_highlight = (spec_line * 0.28 + water_edge_caustic * 0.22 + water_glint * 0.24) * effective_rim_boost;
             let shadow_meniscus = smoothstep(1.2, 0.0, depth) * pow(shadow_facing, 2.5) * 0.045 * top_flush;
@@ -2108,10 +2109,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let core_glow = pow(cyl_bulge, 1.8) * crystal_luminance;
 
             // Directional Fresnel shoulder keeps the glass legible on dark walls without a hard outline
-            let fresnel_360 = smoothstep(1.75, 0.0, depth) * (0.22 + 0.48 * light_facing) * effective_rim_boost;
+            let fresnel_360 = smoothstep(1.75, 0.0, depth) * (0.32 + 0.55 * light_facing) * effective_rim_boost;
 
             // Subtle shadow-side bottom reflection
-            let shadow_grounding = smoothstep(1.3, 0.0, depth) * pow(shadow_facing, 2.2) * 0.14 * crystal_tint;
+            let shadow_grounding = smoothstep(1.3, 0.0, depth) * pow(shadow_facing, 2.2) * 0.16 * crystal_tint;
 
             inner_luma_core = crystal_tint * (core_glow + cyl_diffuse) + light_guide + vec3<f32>(fresnel_360) + shadow_grounding;
         }

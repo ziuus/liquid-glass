@@ -54,6 +54,7 @@ pub struct GlassRenderer {
     query_destination_buffer: Option<wgpu::Buffer>,
     frame_count: u32,
     power_save: bool,
+    pointer_pos: [f32; 2],
     last_pointer_pos: [f32; 2],
     pointer_vel: [f32; 2],
 }
@@ -387,6 +388,7 @@ impl GlassRenderer {
             query_destination_buffer,
             frame_count: 0,
             power_save: false,
+            pointer_pos: [-10.0, -10.0],
             last_pointer_pos: [-10.0, -10.0],
             pointer_vel: [0.0, 0.0],
         })
@@ -398,6 +400,13 @@ impl GlassRenderer {
 
     pub fn is_power_save(&self) -> bool {
         self.power_save
+    }
+
+    /// Set the live pointer position in normalized surface coordinates.
+    /// Pass an out-of-bounds position such as `[-10.0, -10.0]` when the
+    /// pointer leaves the glass surface.
+    pub fn set_pointer_position(&mut self, pointer_pos: [f32; 2]) {
+        self.pointer_pos = pointer_pos;
     }
 
     pub fn device(&self) -> &wgpu::Device {
@@ -477,7 +486,11 @@ impl GlassRenderer {
                     && g.pointer_pos[1] > -0.5
                     && g.pointer_pos[1] < 1.5
             })
-            .map(|g| g.pointer_pos);
+            .map(|g| g.pointer_pos)
+            .or_else(|| {
+                let [x, y] = self.pointer_pos;
+                (x > -0.5 && x < 1.5 && y > -0.5 && y < 1.5).then_some(self.pointer_pos)
+            });
         if let Some(p) = active_ptr {
             if self.last_pointer_pos[0] > -0.5 {
                 let dx = (p[0] - self.last_pointer_pos[0]).clamp(-0.15, 0.15);

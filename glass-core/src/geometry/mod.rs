@@ -37,7 +37,7 @@ impl GlassSurface {
             custom_params: None,
             curvature: 0.0,
             bevel: 0.0,
-            pointer_pos: [0.5, 0.5],
+            pointer_pos: [-10.0, -10.0],
             element_type: 0.0,
             deformation: 0.0,
             style_mode: 0.0,
