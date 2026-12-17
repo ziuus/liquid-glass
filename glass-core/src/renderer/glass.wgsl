@@ -2107,11 +2107,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let crystal_luminance = (0.02 + 0.035 * dark_factor) * effective_rim_boost;
             let core_glow = pow(cyl_bulge, 1.8) * crystal_luminance;
 
-            // Razor-crisp gleaming Fresnel edge ring for high-contrast silhouette on dark walls
-            let fresnel_360 = smoothstep(1.75, 0.0, depth) * (0.36 + 0.58 * light_facing) * effective_rim_boost;
+            // Directional Fresnel shoulder keeps the glass legible on dark walls without a hard outline
+            let fresnel_360 = smoothstep(1.75, 0.0, depth) * (0.22 + 0.48 * light_facing) * effective_rim_boost;
 
             // Subtle shadow-side bottom reflection
-            let shadow_grounding = smoothstep(1.3, 0.0, depth) * pow(shadow_facing, 2.2) * 0.18 * crystal_tint;
+            let shadow_grounding = smoothstep(1.3, 0.0, depth) * pow(shadow_facing, 2.2) * 0.14 * crystal_tint;
 
             inner_luma_core = crystal_tint * (core_glow + cyl_diffuse) + light_guide + vec3<f32>(fresnel_360) + shadow_grounding;
         }

@@ -1,4 +1,4 @@
-//! Embedded Inter font renderer for Liquid Glass UI overlays.
+//! Embedded Quicksand and Inter font renderer for Liquid Glass UI overlays.
 //!
 //! Measurement and rendering use the same font metrics.
 
@@ -26,7 +26,7 @@ static GLOBAL_FONT_SCALE: AtomicU32 = AtomicU32::new(1.14f32.to_bits());
 
 const FONT_BOLD: &[u8] = include_bytes!("../../assets/fonts/Quicksand-Bold.ttf");
 const FONT_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Quicksand-SemiBold.ttf");
-const DISPLAY_FACE: &[u8] = include_bytes!("../../assets/fonts/Inter-Variable.ttf");
+const DISPLAY_FACE: &[u8] = include_bytes!("../../assets/fonts/Quicksand-VariableFont_wght.ttf");
 const FONT_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/Quicksand-Medium.ttf");
 const FONT_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Quicksand-Regular.ttf");
 
@@ -57,9 +57,9 @@ impl Default for UIFont {
 
 impl UIFont {
     pub fn new() -> Self {
-        let mut display = FontRef::try_from_slice(DISPLAY_FACE).expect("Embedded Inter Variable");
-        display.set_variation(b"opsz", 32.0);
-        display.set_variation(b"wght", 460.0);
+        let mut display =
+            FontRef::try_from_slice(DISPLAY_FACE).expect("Embedded Quicksand Variable");
+        display.set_variation(b"wght", 580.0);
         Self {
             display,
             bold: FontRef::try_from_slice(FONT_BOLD).expect("Valid Quicksand Bold font"),
@@ -99,7 +99,7 @@ impl UIFont {
             .px_bounds()
             .height();
         let em = cap_height * 100.0 / cap;
-        let gap = cap_height * 0.065;
+        let gap = cap_height * 0.052;
         let mut pen = 16.0;
         let mut glyphs = Vec::new();
         for ch in text.chars() {
@@ -107,7 +107,7 @@ impl UIFont {
                 PxScale::from(em * 0.76)
             } else {
                 PxScale {
-                    x: em * 0.77,
+                    x: em * 0.88,
                     y: em,
                 }
             };
