@@ -1786,18 +1786,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let tail_stretch = 1.0 + speed * 2.4 * behind;
         let r_eff = length(vec2<f32>(along / tail_stretch, perp));
 
-        let max_r = 260.0;
+        let max_r = 155.0;
         let u = clamp(1.0 - r_eff / max_r, 0.0, 1.0);
         // Smooth S-curve falloff: broad, clear area coverage that still blends cleanly to 0.0 at max_r
         let falloff = u * u * (3.0 - 2.0 * u);
         water_hover_falloff = falloff;
         water_hover_speed = speed;
 
-        let edge_band = smoothstep(2.0, 0.0, depth);
-        water_grad_bend = dir_pix * falloff * (1.35 + speed * 0.85);
-        water_disp_px = -dir_pix * falloff * (28.0 + speed * 16.0);
+        let edge_band = 1.0 - smoothstep(0.0, 4.0, depth);
+        water_grad_bend = dir_pix * falloff * (0.38 + speed * 0.28);
+        // A continuous magnifier has zero displacement at its center.
+        water_disp_px = -to_pix * falloff * (0.38 + speed * 0.23)
+            - vel_dir * speed * falloff * 7.0;
         water_edge_caustic = edge_band * falloff * 0.42;
-        water_glint = 0.0;
+        water_glint = falloff * (0.16 + 0.26 * speed) * (0.35 + edge_band);
     }
 
     // Meniscus refraction vector follows the true analytic surface normal + capillary slope
@@ -1824,7 +1826,27 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let bend = select(thickness, min(thickness * 0.38, 10.0), is_liquid_text);
-    let off_px = (refract_dir * (bend * lens_profile) + dome_disp_px + water_disp_px) * top_flush;
+    // Launcher selection (27.25) travels with the CPU spring. Its lens
+    // displaces only the backdrop, leaving overlay text and icons sharp.
+    var row_offset = vec2<f32>(0.0);
+    var row_mask = 0.0;
+    var row_glint = 0.0;
+    if params.padding == 27.25 && style_mode >= 1.5 {
+        let p = local_px - vec2<f32>(0.0, params.tint.x);
+        let extent = vec2<f32>(params.tint.y, params.curvature);
+        let d = -rr_sdf(p, extent, 16.0);
+        row_mask = smoothstep(-0.75, 0.75, d);
+        if d > -0.75 {
+            let n = rr_normal_fd(p, extent, 16.0);
+            let lip = 1.0 - smoothstep(0.0, 9.0, d);
+            row_offset = row_mask * (n * 10.0 * lip - p * vec2<f32>(0.035, 0.22));
+            let facing = dot(n, vec2<f32>(-0.6, -0.8));
+            row_glint = row_mask * (1.0 - smoothstep(0.0, 2.2, d))
+                * (0.12 + 0.48 * max(facing, 0.0) + 0.18 * max(-facing, 0.0));
+        }
+    }
+
+    let off_px = (refract_dir * (bend * lens_profile) + dome_disp_px + water_disp_px + row_offset) * top_flush;
     let off_uv = off_px / params.surface_size;
 
     let debug_mode = params._pad.y;
@@ -1918,14 +1940,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         } else {
             // Resolve the bent image at the lip before diffusing the interior.
             // Zero selects automatic diffusion, scaled down for compact controls.
-            let auto_radius = min(mix(11.0, 27.0, sheet), panel_limit * 1.35);
+            let auto_radius = min(mix(4.0, 7.5, sheet), panel_limit);
             let radius = select(auto_radius, min(params.blur_radius, 48.0), params.blur_radius > 0.0);
-            let body = smoothstep(0.0, 0.62, t);
-            let sample_uv = uv + off_uv * mix(0.67, 0.26, body);
-            let frost = sample_frost_blur(sample_uv, radius * mix(0.12, 1.0, body));
-            let detail = smoothstep(0.08, 0.42, length(sharp_col - frost));
-            let diffuse = sample_frost_blur(sample_uv, min(radius * 1.65, 48.0));
-            col = mix(frost, diffuse, body * detail);
+            let body = smoothstep(0.0, 0.85, t);
+            let clarity = max(row_mask * 0.68, water_hover_falloff * 0.76);
+            let frost = sample_frost_blur(uv + off_uv, radius * mix(0.09, 1.0, body));
+            let detail = smoothstep(0.06, 0.36, length(sharp_col - frost));
+            let diffuse = sample_frost_blur(uv + off_uv, min(radius * 1.9, 48.0));
+            col = mix(mix(frost, diffuse, body * detail), sharp_col, clarity);
         }
     } else if style_mode >= 0.5 {
         // ── 1.0: LUXURIOUS TRUE-COLOR FROSTED GLASSMORPHISM ──
@@ -1993,18 +2015,24 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let reflection = glint_power + 0.48 * pow(shadow_facing, 3.0);
         let crest = 1.0 - smoothstep(0.35, 1.85, depth);
         let inset = smoothstep(0.4, 1.8, depth) * (1.0 - smoothstep(1.8, 5.0, depth));
-        let shade = inset * (0.035 + 0.13 * shadow_facing) * top_flush;
+        // Pale, low-detail surfaces need a dark return beside the glint.
+        let pale = smoothstep(0.60, 0.92, luma);
+        let shade = inset * (0.035 + 0.13 * shadow_facing + 0.12 * pale) * top_flush;
         let shine = crest * reflection * params.specular_strength * mix(0.38, 0.54, bright);
         let highlight = (shine + water_edge_caustic * 0.24 + water_glint * 0.3) * top_flush;
         // Preserve wallpaper hue while limiting luminance behind foreground ink.
         let interior = smoothstep(0.0, 4.5, depth);
-        let diffusion = sheet * interior;
-        let neutral = mix(col, vec3<f32>(luma), 0.32 * diffusion);
-        let dark = neutral * mix(0.64, 0.26, diffusion) + vec3<f32>(0.009, 0.011, 0.015);
-        let light = mix(neutral, vec3<f32>(0.98, 0.99, 1.0), mix(0.13, 0.58, diffusion));
+        // Compress bright patches under white ink and lift dark patches
+        // under dark ink. Leave midtones and hue visible through the lens.
+        let weight = interior * mix(0.62, 1.0, sheet);
+        let dark = col / (1.0 + luma * 4.8 * weight) + vec3<f32>(0.008);
+        let lift = weight * (0.055 + 0.19 * (1.0 - smoothstep(0.0, 0.32, luma)));
+        let light = mix(col, vec3<f32>(1.0), lift);
         let body_color = mix(dark, light, effective_light);
-        base_surface = mix(body_color * (1.0 - shade), vec3<f32>(1.0),
-            clamp(highlight * effective_rim_boost, 0.0, 1.0));
+        let row_tint = mix(vec3<f32>(1.0), vec3<f32>(0.24, 0.35, 0.48), pale * effective_light);
+        let selected = mix(body_color, row_tint, row_mask * mix(0.065, 0.20, effective_light));
+        base_surface = mix(selected * (1.0 - shade), vec3<f32>(1.0),
+            clamp((highlight + row_glint) * effective_rim_boost, 0.0, 1.0));
     } else if effective_light > 0.5 {
         // ── LIGHT / WHITE BACKDROP: CRYSTALLINE SPECULAR GLINT + SHADOW-SIDE OPTICAL GROUNDING ──
         let _unused_hover = water_hover_falloff + water_hover_speed;
