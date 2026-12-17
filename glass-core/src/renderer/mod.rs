@@ -272,7 +272,7 @@ impl GlassRenderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -886,7 +886,7 @@ impl GlassRenderer {
         );
     }
 
-    /// Update dynamic interactive UI overlay (Quicksand typography, live text inputs, widgets)
+    /// Update dynamic interactive UI overlay (Inter typography, live text inputs, widgets)
     pub fn update_overlay(&mut self, width: u32, height: u32, rgba_data: &[u8]) {
         let expected_len = (width * height * 4) as usize;
         if rgba_data.len() != expected_len {

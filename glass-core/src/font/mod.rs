@@ -1,6 +1,6 @@
-//! High-craft Quicksand geometric font rendering engine for Liquid Glass UI overlays.
+//! Embedded Inter font renderer for Liquid Glass UI overlays.
 //!
-//! Provides warm, rounded, legible typography across every Liquid Glass surface.
+//! Measurement and rendering use the same font metrics.
 
 use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -24,10 +24,10 @@ pub(crate) fn blend_premul_px(buf: &mut [u8], idx: usize, color: [u8; 4], cov: f
 
 static GLOBAL_FONT_SCALE: AtomicU32 = AtomicU32::new(1.24f32.to_bits());
 
-const FONT_BOLD: &[u8] = include_bytes!("../../assets/fonts/Quicksand-Bold.ttf");
-const FONT_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Quicksand-SemiBold.ttf");
-const FONT_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/Quicksand-Medium.ttf");
-const FONT_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Quicksand-Regular.ttf");
+const FONT_BOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-Bold.ttf");
+const FONT_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
+const FONT_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/Inter-Medium.ttf");
+const FONT_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FontWeight {
@@ -56,12 +56,112 @@ impl Default for UIFont {
 impl UIFont {
     pub fn new() -> Self {
         Self {
-            bold: FontRef::try_from_slice(FONT_BOLD).expect("Valid Quicksand-Bold font"),
-            semibold: FontRef::try_from_slice(FONT_SEMIBOLD)
-                .expect("Valid Quicksand-SemiBold font"),
-            medium: FontRef::try_from_slice(FONT_MEDIUM).expect("Valid Quicksand-Medium font"),
-            regular: FontRef::try_from_slice(FONT_REGULAR).expect("Valid Quicksand-Regular font"),
+            bold: FontRef::try_from_slice(FONT_BOLD).expect("Valid Inter-Bold font"),
+            semibold: FontRef::try_from_slice(FONT_SEMIBOLD).expect("Valid Inter-SemiBold font"),
+            medium: FontRef::try_from_slice(FONT_MEDIUM).expect("Valid Inter-Medium font"),
+            regular: FontRef::try_from_slice(FONT_REGULAR).expect("Valid Inter-Regular font"),
         }
+    }
+
+    /// Store a signed distance field for element 40.25 in transparent overlay
+    /// pixels. The other overlay elements ignore RGB when alpha is zero.
+    /// Returns the right edge for positioning adjacent labels.
+    pub fn draw_lens_text(
+        &self,
+        buf: &mut [u8],
+        size: [u32; 2],
+        center: [f32; 2],
+        text: &str,
+        cap_height: f32,
+    ) -> f32 {
+        let [width, height] = size;
+        let [cx, cy] = center;
+        if !(1.0..=4096.0).contains(&cap_height)
+            || text.is_empty()
+            || buf.len() / 4 / (width.max(1) as usize) < height as usize
+        {
+            return cx;
+        }
+        let weight = FontWeight::Regular;
+        let font = self.get_font(weight);
+        let unit = font.as_scaled(100.0);
+        let cap = unit
+            .outline_glyph(unit.scaled_glyph('H'))
+            .unwrap()
+            .px_bounds()
+            .height();
+        let px = cap_height * 100.0 / cap / Self::global_scale();
+        let span = self.measure_text(text, px, weight);
+        let w = span.ceil() as usize + 32;
+        let h = cap_height.ceil() as usize + 32;
+        let mut mask = vec![0; w * h * 4];
+        let mut pen = 16.0;
+        for ch in text.chars() {
+            // The colon normally aligns to lowercase letters. Center it
+            // optically between the cap-height clock figures instead.
+            let baseline = if ch == ':' {
+                cap_height * 0.86
+            } else {
+                cap_height
+            };
+            pen = self.draw_text(
+                &mut mask,
+                w as u32,
+                h as u32,
+                ch.encode_utf8(&mut [0; 4]),
+                pen,
+                16.0 + baseline,
+                px,
+                [255; 4],
+                weight,
+            );
+        }
+        let mut dist = vec![16.0_f32; w * h];
+        // Seed the outline with fractional coverage and propagate distance
+        // in both directions using horizontal, vertical and diagonal steps.
+        for i in w + 1..w * (h - 1) - 1 {
+            let alpha = mask[i * 4 + 3];
+            if alpha != 0 && alpha != 255 {
+                dist[i] = (alpha as f32 / 255.0 - 0.5).abs();
+            } else if [i - 1, i + 1, i - w, i + w]
+                .iter()
+                .any(|j| (mask[j * 4 + 3] >= 128) != (alpha >= 128))
+            {
+                dist[i] = 0.5;
+            }
+        }
+        for reverse in [false, true] {
+            for k in w + 1..w * (h - 1) - 1 {
+                let i = if reverse { w * h - 1 - k } else { k };
+                let row = if reverse { i + w } else { i - w };
+                let side = if reverse { i + 1 } else { i - 1 };
+                dist[i] = dist[i]
+                    .min(dist[row].min(dist[side]) + 1.0)
+                    .min(dist[row - 1].min(dist[row + 1]) + std::f32::consts::SQRT_2);
+            }
+        }
+        let left = (cx - span * 0.5).round() as i32 - 16;
+        let top = (cy - cap_height * 0.5).round() as i32 - 16;
+        for (i, distance) in dist.into_iter().enumerate() {
+            let x = left + (i % w) as i32;
+            let y = top + (i / w) as i32;
+            if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+                continue;
+            }
+            let idx = (y as usize * width as usize + x as usize) * 4;
+            let signed = if mask[i * 4 + 3] >= 128 {
+                distance
+            } else {
+                -distance
+            };
+            if buf[idx + 3] == 0 {
+                // R supplies lens depth. G preserves the original outline
+                // coverage independently of distance quantization.
+                buf[idx] = (128.0 + signed * 8.0).round() as u8;
+                buf[idx + 1] = mask[i * 4 + 3];
+            }
+        }
+        cx + span * 0.5
     }
 
     pub fn set_global_scale(scale: f32) {
@@ -1649,5 +1749,30 @@ impl UIFont {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lens_keeps_partial_coverage_and_existing_ink() {
+        let font = UIFont::new();
+        let mut pixels = vec![0; 400 * 180 * 4];
+        let ink = (90 * 400 + 200) * 4;
+        pixels[ink..ink + 4].copy_from_slice(&[15, 24, 33, 255]);
+        font.draw_lens_text(&mut pixels, [400, 180], [200.0, 90.0], "4:55", 120.0);
+        assert_eq!(&pixels[ink..ink + 4], &[15, 24, 33, 255]);
+        assert!(pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[0] > 150 && p[1] == 255 && p[3] == 0));
+        assert!(pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| (1..255).contains(&p[1]) && p[3] == 0));
     }
 }

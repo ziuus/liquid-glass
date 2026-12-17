@@ -1698,7 +1698,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var sdf: f32;
     var grad_2d: vec2<f32>;
 
-    if is_liquid_text {
+    var glyph_coverage = 0.0;
+    if params.padding == 40.25 {
+        // UIFont::draw_lens_text stores inside distance in eighth-pixels.
+        let at = vec2<i32>(uv * params.surface_size);
+        let field = textureLoad(overlay_texture, at, 0);
+        if field.a > 0.0 || field.g == 0.0 {
+            return sample_overlay_linear(uv);
+        }
+        glyph_coverage = field.g;
+        sdf = min(0.0, (128.0 - field.r * 255.0) / 8.0);
+        let dx = textureLoad(overlay_texture, at - vec2<i32>(2, 0), 0).r
+               - textureLoad(overlay_texture, at + vec2<i32>(2, 0), 0).r;
+        let dy = textureLoad(overlay_texture, at - vec2<i32>(0, 2), 0).r
+               - textureLoad(overlay_texture, at + vec2<i32>(0, 2), 0).r;
+        grad_2d = normalize(vec2<f32>(dx, dy) + vec2<f32>(1e-6));
+    } else if is_liquid_text {
         // Pure Liquid Glass 3D Text Surface: the numerals themselves form the physical glass lenses!
         sdf = eval_liquid_text_sdf(local_px, params.tint);
         grad_2d = eval_liquid_text_normal(local_px, params.tint);
@@ -1735,7 +1750,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             if shadow_facing > 0.02 {
                 let shadow_norm = clamp(sdf / shadow_radius, 0.0, 1.0);
                 let falloff = pow(1.0 - smoothstep(0.0, 1.0, shadow_norm), 1.8);
-                let shadow_strength = mix(0.035, 0.07, is_light);
+                let shadow_strength = mix(0.12, 0.16, is_light);
                 let shadow_alpha = falloff * shadow_strength * pow(shadow_facing, 1.6);
                 if shadow_alpha > 0.002 {
                     return vec4<f32>(0.0, 0.0, 0.0, shadow_alpha);
@@ -1999,10 +2014,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let crest = 1.0 - smoothstep(0.65, 2.3, depth);
         let bevel_light = smoothstep(0.5, 2.0, depth) * (1.0 - smoothstep(2.0, 6.0, depth));
         let key = glint_power * params.specular_strength;
-        let reflection = crest * (0.24 + key * 0.58 + shadow_facing * 0.18)
+        let reflection = crest * (0.16 + key * 0.74 + pow(shadow_facing, 3.0) * 0.42)
             + bevel_light * key * 0.15;
         let core = smoothstep(0.0, 5.0, depth);
-        let glow = mix(0.145, 0.075, daylight) + 0.25 * clamp(params.inner_glow, 0.0, 1.0);
+        let glow = mix(0.19, 0.11, daylight) + 0.25 * clamp(params.inner_glow, 0.0, 1.0);
         let transmission = mix(col, ambient, 0.38 * core);
         let shade = daylight * (0.12 + 0.26 * shadow_facing) * bevel_light;
         base_surface = mix(transmission * (1.0 - shade), vec3<f32>(1.0),
@@ -2012,13 +2027,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // from both pale and dark backdrops without outlining the entire panel.
         let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
         let bright = smoothstep(0.08, 0.82, luma);
-        let reflection = glint_power + 0.48 * pow(shadow_facing, 3.0);
+        // Two opposing reflections roll across the curved edge as the pointer moves.
+        let reflection = pow(light_facing, 4.0) + 0.68 * pow(shadow_facing, 5.0);
         let crest = 1.0 - smoothstep(0.35, 1.85, depth);
         let inset = smoothstep(0.4, 1.8, depth) * (1.0 - smoothstep(1.8, 5.0, depth));
         // Pale, low-detail surfaces need a dark return beside the glint.
         let pale = smoothstep(0.60, 0.92, luma);
         let shade = inset * (0.035 + 0.13 * shadow_facing + 0.12 * pale) * top_flush;
-        let shine = crest * reflection * params.specular_strength * mix(0.38, 0.54, bright);
+        let shine = crest * reflection * params.specular_strength * mix(0.52, 0.74, bright);
         let highlight = (shine + water_edge_caustic * 0.24 + water_glint * 0.3) * top_flush;
         // Preserve wallpaper hue while limiting luminance behind foreground ink.
         let interior = smoothstep(0.0, 4.5, depth);
@@ -2135,6 +2151,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         fin_a = clamp(params.tint.z, 0.0, 1.0);
     }
 
-    let aa = 1.0 - smoothstep(-1.0, 0.0, sdf);
+    let aa = select(1.0 - smoothstep(-1.0, 0.0, sdf), glyph_coverage, params.padding == 40.25);
     return vec4<f32>(fin * fin_a * aa, fin_a * aa);
 }
