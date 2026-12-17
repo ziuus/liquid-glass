@@ -66,6 +66,16 @@ fn sample_overlay_linear(uv: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(lin * c.a, c.a);
 }
 
+fn ripple_scale() -> f32 {
+    return length(params.surface_size) / 2203.0;
+}
+
+fn ripple_front(age: f32) -> f32 {
+    return age * 1540.0;
+}
+
+const RIPPLE_LEAD: f32 = 135.0;
+
 @vertex
 fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> VertexOutput {
     var out: VertexOutput;
@@ -83,8 +93,13 @@ fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> VertexOutput {
     
     // Dilation padding in normalized coordinates to prevent edge clipping of anti-aliasing, specular rim, and fillet wings
     let quad_pad = vec2<f32>(64.0, 48.0) / params.surface_size;
-    let min_bounds = max(params.bounds.xy - quad_pad, vec2<f32>(0.0));
-    let max_bounds = min(params.bounds.xy + params.bounds.zw + quad_pad, vec2<f32>(1.0));
+    var min_bounds = max(params.bounds.xy - quad_pad, vec2<f32>(0.0));
+    var max_bounds = min(params.bounds.xy + params.bounds.zw + quad_pad, vec2<f32>(1.0));
+    if params.padding >= 28.5 && params.padding <= 29.5 {
+        let radius = (ripple_front(max(params.tint.x, 0.0)) + RIPPLE_LEAD) * ripple_scale() / params.surface_size;
+        min_bounds = max(min_bounds, params.pointer_pos - radius);
+        max_bounds = min(max_bounds, params.pointer_pos + radius);
+    }
     let quad_size = max_bounds - min_bounds;
 
     let bounds_uv = min_bounds + local_uv * quad_size;
@@ -1593,43 +1608,45 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // Full-Screen Underwater Touch Wave Pass (Element type 29.0):
-    // Bends captured desktop pixels like touching pure crystal water lying over the entire screen.
+    // Intermediary crystal water packet: smooth leading/trailing cutoff with subtle capillary & inner wake.
     if params.padding >= 28.5 && params.padding <= 29.5 {
         let age = max(params.tint.x, 0.0);
         let fade = clamp(params.tint.y, 0.0, 1.0);
+        if fade <= 0.005 {
+            return vec4<f32>(0.0);
+        }
+        let scale = ripple_scale();
+        let delta = (uv - params.pointer_pos) * params.surface_size / scale;
+        let r = length(delta);
+        let d = r - ripple_front(age);
+        if d <= -340.0 || d >= RIPPLE_LEAD {
+            return vec4<f32>(0.0);
+        }
+
+        let dir = delta / max(r, 1e-4);
+        let envelope = smoothstep(-340.0, -65.0, d) * (1.0 - smoothstep(0.0, RIPPLE_LEAD, d));
         let intensity = select(1.0, params.tint.z, params.tint.z > 0.01);
-        let pix_px = uv * params.surface_size;
-        let origin_px = params.pointer_pos * params.surface_size;
-        let delta_px = pix_px - origin_px;
-        let r = length(delta_px);
-        let dir = delta_px / max(r, 1e-4);
+        let radial_atten = inverseSqrt(1.0 + r * 0.0028);
 
-        let front_r = age * 1450.0;
-        let d = r - front_r;
-        let band = 130.0 + age * 100.0;
-        let env = exp(-(d * d) / (2.0 * band * band)) * smoothstep(0.0, 28.0, front_r + 10.0);
-        let radial_atten = 1.0 / sqrt(1.0 + r * 0.0028);
-
-        // Airy, uncongested gravity-capillary packet
-        let swell = -cos(d * 0.036 - age * 0.9) * 0.90;
-        let capillary = -sin(d * 0.072 - age * 1.5) * 0.25 * exp(-abs(d) * 0.005);
-        let inner_wake = sin(r * 0.068 - age * 11.0) * exp(-r * 0.011) * exp(-age * 3.4) * 0.55;
-
-        let wave_slope_scalar = (env * (swell + capillary) + inner_wake) * radial_atten * intensity;
-        let wave_curv = (env * (sin(d * 0.036 - age * 0.9) * 0.75 + cos(d * 0.072 - age * 1.5) * 0.30)
-            + cos(r * 0.068 - age * 11.0) * exp(-r * 0.011) * exp(-age * 3.4) * 0.45)
+        let swell = -cos(d * 0.036 - age * 0.45) * 0.92;
+        let capillary = -sin(d * 0.072 - age * 1.2) * 0.14 * exp(-abs(d) * 0.006);
+        let inner_wake = sin(r * 0.068 - age * 11.0) * exp(-r * 0.012) * exp(-age * 3.8) * 0.28;
+        let wave_slope_scalar = (envelope * (swell + capillary) + inner_wake) * smoothstep(0.0, 20.0, r) * radial_atten * intensity;
+        let wave_curv = (envelope * (sin(d * 0.036 - age * 0.45) * 0.85 + cos(d * 0.072 - age * 1.2) * 0.18)
+            + cos(r * 0.068 - age * 11.0) * exp(-r * 0.012) * exp(-age * 3.8) * 0.22)
             * radial_atten * intensity;
 
         let slope_mag = abs(wave_slope_scalar);
-        if slope_mag < 0.004 || fade <= 0.005 {
-            return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        if slope_mag <= 0.004 {
+            return vec4<f32>(0.0);
         }
 
-        let amp_px = select(36.0, params.refraction_strength, params.refraction_strength >= 1.0);
-        let off_uv = (-dir * wave_slope_scalar * amp_px * fade) / params.surface_size;
-        let uv_r = clamp(uv + off_uv * 1.09, vec2<f32>(0.001), vec2<f32>(0.999));
+        let amp_px = select(32.5, params.refraction_strength, params.refraction_strength >= 1.0);
+        let off_uv = (-dir * wave_slope_scalar * amp_px * scale * fade) / params.surface_size;
+        let fringe = clamp(params.dispersion, 0.0, 1.0) * 0.50;
+        let uv_r = clamp(uv + off_uv * (1.0 + fringe), vec2<f32>(0.001), vec2<f32>(0.999));
         let uv_g = clamp(uv + off_uv, vec2<f32>(0.001), vec2<f32>(0.999));
-        let uv_b = clamp(uv + off_uv * 0.91, vec2<f32>(0.001), vec2<f32>(0.999));
+        let uv_b = clamp(uv + off_uv * (1.0 - fringe), vec2<f32>(0.001), vec2<f32>(0.999));
         let refr_r = textureSampleLevel(background_texture, background_sampler, uv_r, 0.0).r;
         let refr_g = textureSampleLevel(background_texture, background_sampler, uv_g, 0.0).g;
         let refr_b = textureSampleLevel(background_texture, background_sampler, uv_b, 0.0).b;
@@ -1641,7 +1658,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let spec = pow(max(dot(n3, half_vec), 0.0), 38.0) * smoothstep(0.05, 0.55, slope_mag) * fade;
         let crest_caustic = clamp(wave_curv * 0.18, -0.04, 0.22) * fade;
         let crystal_col = vec3<f32>(refr_r, refr_g, refr_b) + vec3<f32>(spec * 0.72 + crest_caustic);
-        let alpha = clamp((smoothstep(0.004, 0.09, slope_mag) * 0.96 + spec * 1.1) * fade, 0.0, 1.0);
+        let alpha = clamp((smoothstep(0.004, 0.11, slope_mag) * 0.96 + spec * 1.1) * fade, 0.0, 1.0);
         return vec4<f32>(crystal_col * alpha, alpha);
     }
     
