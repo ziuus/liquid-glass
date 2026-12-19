@@ -30,7 +30,8 @@ struct GlassUniforms {
     inner_glow: f32,
     luminance_threshold: f32,
     pointer_vel: [f32; 2],
-    _pad2: [f32; 2],
+    premul_srgb: f32,
+    _pad2: f32,
 }
 
 pub struct GlassRenderer {
@@ -478,19 +479,12 @@ impl GlassRenderer {
 
         let time = self.start_time.elapsed().as_secs_f32();
 
+        let has_pointer = |[x, y]: [f32; 2]| x > -0.5 && x < 1.5 && y > -0.5 && y < 1.5;
         let active_ptr = surfaces
             .iter()
-            .find(|g| {
-                g.pointer_pos[0] > -0.5
-                    && g.pointer_pos[0] < 1.5
-                    && g.pointer_pos[1] > -0.5
-                    && g.pointer_pos[1] < 1.5
-            })
+            .find(|g| has_pointer(g.pointer_pos))
             .map(|g| g.pointer_pos)
-            .or_else(|| {
-                let [x, y] = self.pointer_pos;
-                (x > -0.5 && x < 1.5 && y > -0.5 && y < 1.5).then_some(self.pointer_pos)
-            });
+            .or_else(|| has_pointer(self.pointer_pos).then_some(self.pointer_pos));
         if let Some(p) = active_ptr {
             if self.last_pointer_pos[0] > -0.5 {
                 let dx = (p[0] - self.last_pointer_pos[0]).clamp(-0.15, 0.15);
@@ -554,7 +548,11 @@ impl GlassRenderer {
                     0.0
                 },
                 corner_radius,
-                pointer_pos: glass.pointer_pos,
+                pointer_pos: if has_pointer(glass.pointer_pos) {
+                    glass.pointer_pos
+                } else {
+                    self.pointer_pos
+                },
                 surface_size: [
                     self.surface_config.width as f32,
                     self.surface_config.height as f32,
@@ -575,7 +573,14 @@ impl GlassRenderer {
                     0.35
                 },
                 pointer_vel: self.pointer_vel,
-                _pad2: [0.0, 0.0],
+                premul_srgb: if self.surface_config.format.is_srgb()
+                    && self.surface_config.alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied
+                {
+                    1.0
+                } else {
+                    0.0
+                },
+                _pad2: 0.0,
             };
 
             let bytes = bytemuck::bytes_of(&uniforms);

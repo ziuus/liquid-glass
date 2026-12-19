@@ -59,7 +59,7 @@ impl UIFont {
     pub fn new() -> Self {
         let mut display =
             FontRef::try_from_slice(DISPLAY_FACE).expect("Embedded Quicksand Variable");
-        display.set_variation(b"wght", 580.0);
+        display.set_variation(b"wght", 680.0);
         Self {
             display,
             bold: FontRef::try_from_slice(FONT_BOLD).expect("Valid Quicksand Bold font"),
@@ -99,15 +99,17 @@ impl UIFont {
             .px_bounds()
             .height();
         let em = cap_height * 100.0 / cap;
-        let gap = cap_height * 0.052;
+        // Keep the outline on the same pixel grid used to measure its bounds.
+        // Fractional origins can leave a stray coverage column on the next glyph.
+        let gap = (cap_height * 0.065).round();
         let mut pen = 16.0;
         let mut glyphs = Vec::new();
         for ch in text.chars() {
             let scale = if ch == ':' {
-                PxScale::from(em * 0.76)
+                PxScale::from(em * 0.80)
             } else {
                 PxScale {
-                    x: em * 0.88,
+                    x: em * 0.96,
                     y: em,
                 }
             };
@@ -118,8 +120,8 @@ impl UIFont {
             };
             let bounds = outline.px_bounds();
             glyph.position = point(
-                pen - bounds.min.x,
-                16.0 + (cap_height - bounds.height()) * 0.5 - bounds.min.y,
+                pen.round() - bounds.min.x,
+                16.0 + ((cap_height - bounds.height()) * 0.5).round() - bounds.min.y,
             );
             pen += bounds.width() + gap;
             glyphs.push(glyph);

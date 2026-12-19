@@ -45,13 +45,20 @@ struct GlassUniforms {
     inner_glow: f32,    // luminous core intensity for dark wallpapers (0.0 - 2.0)
     luminance_threshold: f32, // contrast threshold (default 0.35)
     pointer_vel: vec2<f32>,
-    _pad2: vec2<f32>,
+    premul_srgb: f32,
+    _pad2: f32,
 }
 
 @group(0) @binding(0) var<uniform> params: GlassUniforms;
 @group(1) @binding(0) var background_texture: texture_2d<f32>;
 @group(1) @binding(1) var background_sampler: sampler;
 @group(1) @binding(2) var overlay_texture: texture_2d<f32>;
+
+fn decode_srgb(srgb: vec3<f32>) -> vec3<f32> {
+    let lo = srgb / 12.92;
+    let hi = pow((srgb + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(lo, hi, srgb > vec3<f32>(0.04045));
+}
 
 // Decode premultiplied sRGB UI overlay pixels to premultiplied linear without darkening anti-aliased edges.
 fn sample_overlay_linear(uv: vec2<f32>) -> vec4<f32> {
@@ -60,10 +67,7 @@ fn sample_overlay_linear(uv: vec2<f32>) -> vec4<f32> {
         return vec4<f32>(0.0);
     }
     let srgb = clamp(c.rgb / c.a, vec3<f32>(0.0), vec3<f32>(1.0));
-    let lo = srgb / 12.92;
-    let hi = pow((srgb + 0.055) / 1.055, vec3<f32>(2.4));
-    let lin = select(lo, hi, srgb > vec3<f32>(0.04045));
-    return vec4<f32>(lin * c.a, c.a);
+    return vec4<f32>(decode_srgb(srgb) * c.a, c.a);
 }
 
 fn ripple_scale() -> f32 {
@@ -1703,8 +1707,23 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // UIFont::draw_lens_text stores inside distance in eighth-pixels.
         let at = vec2<i32>(uv * params.surface_size);
         let field = textureLoad(overlay_texture, at, 0);
-        if field.a > 0.0 || field.g == 0.0 {
+        if field.a > 0.0 {
+            // Standalone labels already carry premultiplied sRGB coverage.
+            if params.premul_srgb > 0.5 {
+                return vec4<f32>(decode_srgb(field.rgb), field.a);
+            }
             return sample_overlay_linear(uv);
+        }
+        if field.g == 0.0 {
+            // The transparent padding stores up to 16 px of exterior distance.
+            // Offset the penumbra towards the lower right, away from the key.
+            if params._pad.x < 1.5 || field.r == 0.0 {
+                return vec4<f32>(0.0);
+            }
+            let caster = textureLoad(overlay_texture, at - vec2<i32>(1, 3), 0);
+            let distance = (128.0 - caster.r * 255.0) / 8.0;
+            let shadow = 0.16 * (1.0 - smoothstep(-3.0, 9.0, distance));
+            return vec4<f32>(0.0, 0.0, 0.0, shadow);
         }
         glyph_coverage = field.g;
         sdf = min(0.0, (128.0 - field.r * 255.0) / 8.0);
@@ -1737,19 +1756,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // ════════════════════════════════════════════
     // 1b. PHYSICAL 3D DIRECTIONAL AMBIENT CONTACT SHADOW
     // ════════════════════════════════════════════
-    // Compact, intimate 7px contact shadow cast towards bottom-right (away from top-left key light).
-    // Zero smear on lit/top edges; silky cubic smoothstep blend into desktop wallpaper.
+    // Contact shadow and a broader penumbra beneath the floating edge.
     if sdf > 0.0 {
         if is_liquid_text {
             return sample_overlay_linear(uv);
         }
-        let shadow_radius = 7.0;
+        let shadow_radius = select(7.0, 12.0, style_mode >= 1.5);
         if sdf < shadow_radius && top_flush > 0.5 {
             let light_vec_2d = normalize(vec2<f32>(-0.45, -0.65));
             let shadow_facing = max(dot(grad_2d, -light_vec_2d), 0.0);
             if shadow_facing > 0.02 {
                 let shadow_norm = clamp(sdf / shadow_radius, 0.0, 1.0);
-                let falloff = pow(1.0 - smoothstep(0.0, 1.0, shadow_norm), 1.8);
+                let falloff = exp(-3.0 * shadow_norm) * (1.0 - smoothstep(0.5, 1.0, shadow_norm));
                 let shadow_strength = mix(0.12, 0.16, is_light);
                 let shadow_alpha = falloff * shadow_strength * pow(shadow_facing, 1.6);
                 if shadow_alpha > 0.002 {
@@ -1821,10 +1839,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let eff_grad = normalize(grad_2d + water_grad_bend);
     let refract_dir = eff_grad;
 
-    // Zero-slope displacement profile flat at both ends (eliminates slope jump / kink at bezel boundary)
-    // On type, the deflection must reach zero at the stroke center.
-    // Otherwise opposing normals split the image into two visible halves.
-    let lens_profile = select(1.0 - smoothstep(0.0, 1.0, t),
+    // Steeper at the perimeter, with a flat tangent where the bevel meets
+    // the face. Taper before opposing normals meet in narrow glyph strokes.
+    let slope = 1.0 - t;
+    let edge_bend = slope * slope * (1.0 + 0.65 * t);
+    let lens_profile = select(edge_bend,
         1.0 - smoothstep(0.0, CLOCK_STROKE_RADIUS, depth), is_liquid_text);
 
     let thickness = select(15.0, params.refraction_strength, params.refraction_strength >= 1.0);
@@ -1840,7 +1859,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         dome_disp_px = -dome_norm * (1.0 - r_sq * 0.45) * (min(half_size.x, half_size.y) * dome_curve) * dome_weight;
     }
 
-    let bend = select(thickness, min(thickness * 0.58, 16.0), is_liquid_text);
+    let bend = select(thickness * 1.22, min(thickness * 0.46, 13.0), is_liquid_text);
     // Launcher selection (27.25) travels with the CPU spring. Its lens
     // displaces only the backdrop, leaving overlay text and icons sharp.
     var row_offset = vec2<f32>(0.0);
@@ -1854,10 +1873,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         if d > -0.75 {
             let n = rr_normal_fd(p, extent, 16.0);
             let lip = 1.0 - smoothstep(0.0, 9.0, d);
-            row_offset = row_mask * (n * 10.0 * lip - p * vec2<f32>(0.035, 0.22));
+            row_offset = row_mask * (n * 13.0 * lip - p * vec2<f32>(0.05, 0.24));
             let facing = dot(n, vec2<f32>(-0.6, -0.8));
             row_glint = row_mask * (1.0 - smoothstep(0.0, 2.2, d))
-                * (0.12 + 0.48 * max(facing, 0.0) + 0.18 * max(-facing, 0.0));
+                * (0.035 + 0.55 * pow(max(facing, 0.0), 2.0) + 0.32 * pow(max(-facing, 0.0), 2.0));
         }
     }
 
@@ -1944,24 +1963,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var col: vec3<f32>;
 
     if style_mode >= 1.5 {
-        // ── 2.0: PURE LIQUID GLASS WITH SILKY SINGLE-IMAGE OPTICAL BLUR ──
-        // Never blend raw 0px sharp_col over blurred frosted_col (which causes double-image ghosting).
-        // Instead, adapt the Gaussian blur radius smoothly across the panel.
-        let text_blur_r = clamp(params.blur_radius * 0.28, 2.0, 12.0);
         if is_liquid_text {
-            let frosted_txt = sample_frost_blur(uv + off_uv, text_blur_r);
-            let text_mix = mix(0.12, 0.46, smoothstep(0.0, 5.0, depth));
-            col = mix(sharp_col, frosted_txt, text_mix);
+            // Retain colour across the stroke while filtering texture behind it.
+            let body = smoothstep(0.0, 5.0, depth);
+            let radius = clamp(params.blur_radius * 0.48, 3.0, 12.0);
+            let frosted_txt = sample_frost_blur(uv + off_uv, radius * mix(0.25, 1.0, body));
+            col = mix(sharp_col, frosted_txt, mix(0.26, 0.74, body) - water_hover_falloff * 0.20);
         } else {
             // Resolve the bent image at the lip before diffusing the interior.
             // Zero selects automatic diffusion, scaled down for compact controls.
             let auto_radius = min(mix(4.0, 7.5, sheet), panel_limit);
             let radius = select(auto_radius, min(params.blur_radius, 48.0), params.blur_radius > 0.0);
             let body = smoothstep(0.0, 0.85, t);
-            let clarity = max(row_mask * 0.68, water_hover_falloff * 0.76);
+            let clarity = max(row_mask * 0.42, water_hover_falloff * 0.48);
             let frost = sample_frost_blur(uv + off_uv, radius * mix(0.09, 1.0, body));
             let detail = smoothstep(0.06, 0.36, length(sharp_col - frost));
-            let diffuse = sample_frost_blur(uv + off_uv, min(radius * 1.9, 48.0));
+            let diffuse = sample_frost_blur(uv + off_uv, min(radius * 1.55, 48.0));
             col = mix(mix(frost, diffuse, body * detail), sharp_col, clarity);
         }
     } else if style_mode >= 0.5 {
@@ -2011,42 +2028,48 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let luminance = dot(ambient, vec3<f32>(0.2126, 0.7152, 0.0722));
         let transition = select(0.22, 0.045, params.contrast_mode == 1.0);
         let daylight = smoothstep(threshold - transition, threshold + transition, luminance);
-        let crest = 1.0 - smoothstep(0.18, 1.48, depth);
-        let bevel_light = smoothstep(0.5, 2.0, depth) * (1.0 - smoothstep(2.0, 6.0, depth));
-        let key = glint_power * params.specular_strength;
-        let reflection = crest * (0.035 + key * 0.38 + pow(shadow_facing, 3.0) * 0.23)
-            + bevel_light * key * 0.045;
-        let core = smoothstep(0.0, 5.0, depth);
-        let glow = mix(0.075, 0.018, daylight) + 0.18 * clamp(params.inner_glow, 0.0, 1.0);
-        let transmission = mix(col, ambient, 0.12 * core)
-            * (1.0 - daylight * core * 0.40);
-        let shade = daylight * (0.26 + 0.32 * shadow_facing) * bevel_light;
-        let shadow_return = daylight * bevel_light
-            * (0.06 + 0.12 * pow(shadow_facing, 2.0));
-        let glass_body = transmission * (1.0 - shade) - vec3<f32>(shadow_return);
-        let edge_light = clamp(glow + reflection * effective_rim_boost, 0.0, 1.0);
-        base_surface = mix(glass_body, vec3<f32>(1.0), edge_light);
+        let crest = 1.0 - smoothstep(0.3, 2.0, depth);
+        let shoulder = smoothstep(0.2, 1.8, depth) * (1.0 - smoothstep(1.8, 6.5, depth));
+        let reflection = crest * (0.16 + 0.52 * glint_power + 0.29 * pow(shadow_facing, 3.0))
+            + shoulder * (0.12 * glint_power + 0.055 * shadow_facing);
+        let caustic = water_edge_caustic * (0.24 + 0.36 * shadow_facing) + water_glint * 0.34;
+        let shine = (reflection * params.specular_strength + caustic) * effective_rim_boost;
+        // Transmit the local hue. Reserve absorption for near-white regions
+        // where the reflection alone would disappear into the wallpaper.
+        let pale = smoothstep(0.56, 0.92, luminance);
+        let absorption = pale * (0.25 + 0.12 * shoulder)
+            + daylight * shoulder * (0.05 + 0.15 * shadow_facing);
+        let body = mix(col, max(col, ambient), 0.18) * (1.0 - absorption);
+        // Pick up the local colour in the broad reflection. A neutral floor
+        // bounds saturation and keeps the stroke visible over pure black.
+        let sky = ambient + vec3<f32>(0.008, 0.012, 0.022);
+        let hue = sky / max(sky.r, max(sky.g, sky.b));
+        let reflected = mix(hue, vec3<f32>(1.0), 0.26 + 0.55 * daylight);
+        let glow = (0.095 + shoulder * 0.065 + water_hover_falloff * 0.04) * (1.0 - pale)
+            + 0.18 * clamp(params.inner_glow, 0.0, 1.0);
+        base_surface = mix(mix(body, reflected, glow), vec3<f32>(1.0), clamp(shine, 0.0, 1.0));
     } else if style_mode >= 1.5 {
         // A narrow reflection and a wider inset shadow separate the lens
         // from both pale and dark backdrops without outlining the entire panel.
         let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
         let bright = smoothstep(0.08, 0.82, luma);
         // Two opposing reflections roll across the curved edge as the pointer moves.
-        let reflection = pow(light_facing, 4.0) + 0.68 * pow(shadow_facing, 5.0);
-        let crest = 1.0 - smoothstep(0.35, 1.85, depth);
+        let reflection = glint_power + 0.66 * pow(shadow_facing, 3.0);
+        let crest = 1.0 - smoothstep(0.25, 1.9, depth);
         let inset = smoothstep(0.4, 1.8, depth) * (1.0 - smoothstep(1.8, 5.0, depth));
         // Pale, low-detail surfaces need a dark return beside the glint.
         let pale = smoothstep(0.60, 0.92, luma);
-        let shade = inset * (0.035 + 0.13 * shadow_facing + 0.12 * pale) * top_flush;
-        let shine = crest * reflection * params.specular_strength * mix(0.52, 0.74, bright);
+        let shade = inset * (0.028 + 0.12 * shadow_facing + 0.14 * pale) * top_flush;
+        let shoulder = (1.0 - smoothstep(0.0, 7.0, depth)) * 0.13;
+        let shine = (crest + shoulder) * reflection * params.specular_strength * mix(0.52, 0.83, bright);
         let highlight = (shine + water_edge_caustic * 0.24 + water_glint * 0.3) * top_flush;
         // Preserve wallpaper hue while limiting luminance behind foreground ink.
         let interior = smoothstep(0.0, 4.5, depth);
         // Compress bright patches under white ink and lift dark patches
         // under dark ink. Leave midtones and hue visible through the lens.
         let weight = interior * mix(0.62, 1.0, sheet);
-        let dark = col / (1.0 + luma * 4.8 * weight) + vec3<f32>(0.008);
-        let lift = weight * (0.055 + 0.19 * (1.0 - smoothstep(0.0, 0.32, luma)));
+        let dark = col / (1.0 + luma * 3.6 * weight) + vec3<f32>(0.013);
+        let lift = weight * (0.085 + 0.19 * (1.0 - smoothstep(0.0, 0.32, luma)));
         let light = mix(col, vec3<f32>(1.0), lift);
         let body_color = mix(dark, light, effective_light);
         let row_tint = mix(vec3<f32>(1.0), vec3<f32>(0.24, 0.35, 0.48), pale * effective_light);
@@ -2157,5 +2180,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let aa = select(1.0 - smoothstep(-1.0, 0.0, sdf), glyph_coverage, params.padding == 40.25);
-    return vec4<f32>(fin * fin_a * aa, fin_a * aa);
+    // On a transparent desktop surface the compositor blends encoded pixels.
+    // Applying coverage before the hardware sRGB conversion creates white fringes.
+    let opacity = fin_a * aa;
+    if params.premul_srgb > 0.5 && opacity < 1.0 && (params.padding == 40.25 || is_dockable) {
+        let rgb = clamp(fin, vec3<f32>(0.0), vec3<f32>(1.0));
+        let encoded = select(rgb * 12.92, 1.055 * pow(rgb, vec3<f32>(1.0 / 2.4)) - 0.055,
+            rgb > vec3<f32>(0.0031308));
+        return vec4<f32>(decode_srgb(encoded * opacity), opacity);
+    }
+    return vec4<f32>(fin * opacity, opacity);
 }
