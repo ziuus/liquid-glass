@@ -34,6 +34,17 @@ struct GlassUniforms {
     _pad2: f32,
 }
 
+// Keep the shader's velocity in normalized units per nominal 60 Hz frame.
+// A time constant gives the same response on high refresh and idle desktops.
+fn filtered_velocity(previous: f32, delta: f32, dt: f32) -> f32 {
+    if dt <= 0.0 || dt >= 0.15 {
+        return 0.0;
+    }
+    let decay = (-dt / 0.035).exp();
+    let velocity = delta.clamp(-0.15, 0.15) / (60.0 * dt);
+    previous * decay + velocity * (1.0 - decay)
+}
+
 pub struct GlassRenderer {
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
@@ -56,7 +67,7 @@ pub struct GlassRenderer {
     frame_count: u32,
     power_save: bool,
     pointer_pos: [f32; 2],
-    last_pointer_pos: [f32; 2],
+    last_pointer_pos: Option<([f32; 2], Instant)>,
     pointer_vel: [f32; 2],
 }
 
@@ -390,7 +401,7 @@ impl GlassRenderer {
             frame_count: 0,
             power_save: false,
             pointer_pos: [-10.0, -10.0],
-            last_pointer_pos: [-10.0, -10.0],
+            last_pointer_pos: None,
             pointer_vel: [0.0, 0.0],
         })
     }
@@ -408,6 +419,19 @@ impl GlassRenderer {
     /// pointer leaves the glass surface.
     pub fn set_pointer_position(&mut self, pointer_pos: [f32; 2]) {
         self.pointer_pos = pointer_pos;
+    }
+
+    /// Event-driven clients should redraw while the last pointer impulse
+    /// decays. Ignore stale frames if a window has been hidden or suspended.
+    pub fn pointer_in_motion(&self) -> bool {
+        let [vx, vy] = self.pointer_vel;
+        let speed =
+            (vx * self.surface_config.width as f32).hypot(vy * self.surface_config.height as f32);
+        !self.power_save
+            && speed > 0.08
+            && self
+                .last_pointer_pos
+                .is_some_and(|(_, at)| at.elapsed().as_secs_f32() < 0.15)
     }
 
     pub fn device(&self) -> &wgpu::Device {
@@ -485,19 +509,17 @@ impl GlassRenderer {
             .find(|g| has_pointer(g.pointer_pos))
             .map(|g| g.pointer_pos)
             .or_else(|| has_pointer(self.pointer_pos).then_some(self.pointer_pos));
-        if let Some(p) = active_ptr {
-            if self.last_pointer_pos[0] > -0.5 {
-                let dx = (p[0] - self.last_pointer_pos[0]).clamp(-0.15, 0.15);
-                let dy = (p[1] - self.last_pointer_pos[1]).clamp(-0.15, 0.15);
-                self.pointer_vel[0] = self.pointer_vel[0] * 0.72 + dx * 0.28;
-                self.pointer_vel[1] = self.pointer_vel[1] * 0.72 + dy * 0.28;
+        let now = Instant::now();
+        self.pointer_vel = match (self.last_pointer_pos, active_ptr) {
+            (Some((last, when)), Some(pos)) if !self.power_save => {
+                let dt = now.duration_since(when).as_secs_f32();
+                std::array::from_fn(|i| {
+                    filtered_velocity(self.pointer_vel[i], pos[i] - last[i], dt)
+                })
             }
-            self.last_pointer_pos = p;
-        } else {
-            self.pointer_vel[0] *= 0.72;
-            self.pointer_vel[1] *= 0.72;
-            self.last_pointer_pos = [-10.0, -10.0];
-        }
+            _ => [0.0; 2],
+        };
+        self.last_pointer_pos = active_ptr.map(|pos| (pos, now));
 
         let alignment =
             self.device.limits().min_uniform_buffer_offset_alignment as wgpu::BufferAddress;
@@ -1086,5 +1108,29 @@ impl SharedGpu {
             width,
             height,
         )
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::filtered_velocity;
+
+    #[test]
+    fn pointer_response_is_independent_of_frame_rate() {
+        let simulate = |hz: u32| {
+            let dt = 1.0 / hz as f32;
+            (0..hz / 10).fold(0.0, |v, _| filtered_velocity(v, 0.4 * dt, dt))
+        };
+        assert!((simulate(60) - simulate(120)).abs() < 1e-6);
+        assert!(simulate(60) > 0.006);
+    }
+
+    #[test]
+    fn pointer_response_settles_and_resets_after_idle() {
+        let velocity = filtered_velocity(0.0, -0.06, 0.016);
+        assert!(velocity < 0.0);
+        assert!(filtered_velocity(velocity, 0.0, 0.1).abs() < velocity.abs() * 0.06);
+        assert_eq!(filtered_velocity(velocity, 0.12, 1.0), 0.0);
+        assert_eq!(filtered_velocity(velocity, 0.12, 0.0), 0.0);
     }
 }

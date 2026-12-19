@@ -363,7 +363,7 @@ async fn run_render_custom(
     padding: f32,
     tint: [f32; 4],
     overlay_input: Option<&[u8]>,
-) {
+) -> Vec<u8> {
     let width = cfg.width;
     let height = cfg.height;
 
@@ -626,6 +626,7 @@ async fn run_render_custom(
     } else {
         println!("Saved snapshot: {}", cfg.out_path);
     }
+    final_composite
 }
 
 #[test]
@@ -904,6 +905,43 @@ fn test_render_calibration_snapshots() {
             &cfg_rings_prod_0,
         )
         .await;
+
+        // Neither ink polarity may tint an unoccupied region of glass.
+        // A uniform background isolates exposure changes from refraction.
+        for (is_light, color) in [(0.0, [35u8, 72, 122, 255]), (1.0, [185, 217, 232, 255])] {
+            let cfg = RenderTestConfig {
+                width: 128,
+                height: 96,
+                bounds: [0.0, 0.0, 1.0, 1.0],
+                is_light,
+                out_path: &format!("{out_dir}/transmission-{is_light}.png"),
+                ..cfg_rings_prod_0
+            };
+            let bg = color.repeat((cfg.width * cfg.height) as usize);
+            let pixels = run_render_custom(
+                &device,
+                &queue,
+                &render_pipeline,
+                &params_bind_group_layout,
+                &bg_bind_group_layout,
+                &sampler,
+                &bg,
+                &cfg,
+                27.0,
+                [0.0, 0.0, 1.0, is_light],
+                None,
+            )
+            .await;
+            let center = ((cfg.height / 2 * cfg.width + cfg.width / 2) * 4) as usize;
+            for c in 0..3 {
+                assert!(
+                    pixels[center + c].abs_diff(color[c]) <= 1,
+                    "glass tinted channel {c}"
+                );
+            }
+            let rim = (cfg.width / 2 * 4) as usize;
+            assert!(pixels[rim] > color[0], "expected a lit upper edge");
+        }
 
         // Diagonals crossing the dock reveal edge bending and interior diffusion.
         let mut stripes = Vec::new();
