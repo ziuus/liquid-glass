@@ -906,15 +906,20 @@ fn test_render_calibration_snapshots() {
         )
         .await;
 
-        // Neither ink polarity may tint an unoccupied region of glass.
-        // A uniform background isolates exposure changes from refraction.
-        for (is_light, color) in [(0.0, [35u8, 72, 122, 255]), (1.0, [185, 217, 232, 255])] {
+        // Reference sRGB values for the 153ec1f panel. Keep the wallpaper
+        // hue while compressing bright areas under light ink and vice versa.
+        for (is_light, color, expected, rim_red) in [
+            (0.0, [35u8, 72, 122, 255], [46, 73, 115], 103),
+            (0.0, [185, 217, 232, 255], [113, 132, 141], 174),
+            (1.0, [35, 72, 122, 255], [137, 146, 167], 117),
+            (1.0, [185, 217, 232, 255], [192, 220, 234], 198),
+        ] {
             let cfg = RenderTestConfig {
                 width: 128,
                 height: 96,
                 bounds: [0.0, 0.0, 1.0, 1.0],
                 is_light,
-                out_path: &format!("{out_dir}/transmission-{is_light}.png"),
+                out_path: &format!("{out_dir}/transmission-{is_light}-{}.png", color[0]),
                 ..cfg_rings_prod_0
             };
             let bg = color.repeat((cfg.width * cfg.height) as usize);
@@ -935,13 +940,69 @@ fn test_render_calibration_snapshots() {
             let center = ((cfg.height / 2 * cfg.width + cfg.width / 2) * 4) as usize;
             for c in 0..3 {
                 assert!(
-                    pixels[center + c].abs_diff(color[c]) <= 1,
-                    "glass tinted channel {c}"
+                    pixels[center + c].abs_diff(expected[c]) <= 2,
+                    "unexpected glass exposure for {color:?}, is_light={is_light}: {:?}",
+                    &pixels[center..center + 3]
                 );
             }
-            let rim = (cfg.width / 2 * 4) as usize;
-            assert!(pixels[rim] > color[0], "expected a lit upper edge");
+            // Sample the first fully covered pixel. A bright backdrop beneath
+            // white ink is deliberately compressed, even under the glint.
+            let rim = ((cfg.width + cfg.width / 2) * 4) as usize;
+            assert!(
+                pixels[rim].abs_diff(rim_red) <= 3,
+                "expected a lit upper edge for {color:?}, is_light={is_light}"
+            );
         }
+
+        // Check the body of the numerals separately from the bright rim.
+        // A hollow outline can pass every edge check on a dark wallpaper.
+        let cfg = RenderTestConfig {
+            width: 384,
+            height: 192,
+            bounds: [0.0, 0.0, 1.0, 1.0],
+            out_path: &format!("{out_dir}/clock-body.png"),
+            ..cfg_rings_prod_0
+        };
+        let bg = [4, 24, 44, 255].repeat((cfg.width * cfg.height) as usize);
+        let mut overlay = vec![0; bg.len()];
+        glass_core::font::UIFont::new().draw_lens_text(
+            &mut overlay,
+            [cfg.width, cfg.height],
+            [192.0, 96.0],
+            "9:41",
+            128.0,
+        );
+        let clock = run_render_custom(
+            &device,
+            &queue,
+            &render_pipeline,
+            &params_bind_group_layout,
+            &bg_bind_group_layout,
+            &sampler,
+            &bg,
+            &cfg,
+            40.25,
+            [9.0, 41.0, 0.0, 0.0],
+            Some(&overlay),
+        )
+        .await;
+        let mut samples = 0;
+        for (field, pixel) in overlay
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(clock.as_chunks::<4>().0)
+        {
+            // Six pixels inside the signed distance field, in eighth-pixel units.
+            if field[0] >= 128 + 6 * 8 && field[1] == 255 {
+                assert!(
+                    pixel[1] > 45 && pixel[2] > pixel[1],
+                    "lost luminous clock body: {pixel:?}"
+                );
+                samples += 1;
+            }
+        }
+        assert!(samples > 100);
 
         // Diagonals crossing the dock reveal edge bending and interior diffusion.
         let mut stripes = Vec::new();

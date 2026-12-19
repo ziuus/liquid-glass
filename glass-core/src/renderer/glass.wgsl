@@ -1604,39 +1604,6 @@ fn render_element_appearance(local_p: vec2<f32>, half: vec2<f32>, el_type: f32, 
     return app;
 }
 
-// Trace a screen-normal ray through a rounded shoulder. Flatten the tangent
-// near the face so opposing normals meet without a seam on narrow strokes.
-fn shoulder_offset(outward: vec2<f32>, t: f32, thickness: f32) -> vec2<f32> {
-    let sine = 0.994 * (1.0 - t) * (1.0 - smoothstep(0.56, 1.0, t));
-    let normal = vec3<f32>(outward * sine, sqrt(1.0 - sine * sine));
-    let ray = refract(vec3<f32>(0.0, 0.0, -1.0), normal, 1.0 / max(1.0, params.ior));
-    return thickness * ray.xy / max(-ray.z, 0.25);
-}
-
-// Only adjust exposure within a few pixels of ink that would otherwise
-// disappear. Measure coverage around the ink in the unwarped overlay.
-fn protect_ink(uv: vec2<f32>, col: vec3<f32>, light: f32) -> vec3<f32> {
-    let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let black_ink = light > 0.5;
-    let risk = select(smoothstep(0.10, 0.32, luma), 1.0 - smoothstep(0.06, 0.26, luma), black_ink);
-    if risk <= 0.0 { return col; }
-    // Bilinear taps integrate a contiguous 8x8
-    // footprint. Feather it to avoid tracing a hard outline around letters.
-    var coverage = 0.0;
-    for (var y = -3; y <= 3; y += 2) {
-        for (var x = -3; x <= 3; x += 2) {
-            let delta = vec2<f32>(f32(x), f32(y)) * 0.875;
-            let offset = delta / params.surface_size;
-            let a = textureSampleLevel(overlay_texture, background_sampler, uv + offset, 0.0).a;
-            coverage += a * (1.0 - dot(delta, delta) / 23.0);
-        }
-    }
-    let weight = smoothstep(0.0, 1.5, coverage) * risk;
-    let darker = col * (0.10 / max(luma, 0.10));
-    let lighter = col + (1.0 - col) * max(0.0, 0.30 - luma);
-    return mix(col, select(darker, lighter, black_ink), weight);
-}
-
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let uv = in.uv;
@@ -1790,8 +1757,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // 1b. PHYSICAL 3D DIRECTIONAL AMBIENT CONTACT SHADOW
     // ════════════════════════════════════════════
     // Contact shadow and a broader penumbra beneath the floating edge.
-    let aa_width = select(0.0, 0.5, style_mode >= 1.5 && !is_liquid_text);
-    if sdf > aa_width {
+    if sdf > 0.0 {
         if is_liquid_text {
             return sample_overlay_linear(uv);
         }
@@ -1837,24 +1803,39 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let ptr_px = params.pointer_pos * params.surface_size;
         let pix_px = uv * params.surface_size;
         let to_pix = pix_px - ptr_px;
-        // Velocity is measured in pixels per nominal 60 Hz frame. Limit the
-        // wake to a local patch and keep its gradient continuous at the tip.
+        let r2 = dot(to_pix, to_pix);
+        let r = sqrt(max(r2, 1e-6));
+        let dir_pix = to_pix / r;
+
+        // Preserve the resting lens when the pointer stops. Only the wake
+        // follows filtered velocity (in pixels per nominal 60 Hz frame).
         let velocity = params.pointer_vel * params.surface_size;
-        let speed = length(velocity);
-        let drift = velocity / sqrt(324.0 + speed * speed);
+        let drift = velocity / sqrt(324.0 + dot(velocity, velocity));
         let trail = to_pix + drift * 36.0;
-        let radius = select(135.0, 105.0, is_liquid_text);
-        let falloff = 1.0 - smoothstep(0.0, radius, length(to_pix));
-        let wake = 1.0 - smoothstep(0.0, radius, length(trail));
+        let wake = 1.0 - smoothstep(0.0, select(135.0, 105.0, is_liquid_text), length(trail));
+        let u = clamp(1.0 - r / 155.0, 0.0, 1.0);
+        let falloff = u * u * (3.0 - 2.0 * u);
         water_hover_falloff = falloff;
-        water_grad_bend = to_pix * (falloff * 0.014) + drift * wake * 0.46;
-        water_disp_px = -to_pix * (0.37 * falloff) - drift * wake * 12.0;
-        let edge = 1.0 - smoothstep(0.0, 5.0, depth);
-        water_edge_caustic = edge * falloff * 0.44;
-        water_glint = edge * wake * max(0.0, dot(grad_2d, drift));
+
+        let edge_band = 1.0 - smoothstep(0.0, 4.0, depth);
+        water_grad_bend = dir_pix * falloff * 0.38 + drift * wake * 0.46;
+        water_disp_px = -to_pix * falloff * 0.38 - drift * wake * 12.0;
+        water_edge_caustic = edge_band * falloff * 0.42;
+        water_glint = falloff * 0.16 * (0.35 + edge_band)
+            + edge_band * wake * max(0.0, dot(grad_2d, drift));
     }
 
+    // Meniscus refraction vector follows the true analytic surface normal + capillary slope
     let eff_grad = normalize(grad_2d + water_grad_bend);
+    let refract_dir = eff_grad;
+
+    // Steeper at the perimeter, with a flat tangent where the bevel meets
+    // the face. Taper before opposing normals meet in narrow glyph strokes.
+    let slope = 1.0 - t;
+    let edge_bend = slope * slope * (1.0 + 0.65 * t);
+    let lens_profile = select(edge_bend,
+        1.0 - smoothstep(0.0, CLOCK_STROKE_RADIUS, depth), is_liquid_text);
+
     let thickness = select(15.0, params.refraction_strength, params.refraction_strength >= 1.0);
 
     // Continuous interior liquid dome magnification (active in Liquid Glass mode style_mode >= 1.5)
@@ -1868,14 +1849,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         dome_disp_px = -dome_norm * (1.0 - r_sq * 0.45) * (min(half_size.x, half_size.y) * dome_curve) * dome_weight;
     }
 
-    let shoulder_t = select(t, clamp(depth / CLOCK_STROKE_RADIUS, 0.0, 1.0), is_liquid_text);
-    let optical_depth = select(thickness, min(thickness * 0.63, 16.0), is_liquid_text);
-    var edge_offset = shoulder_offset(eff_grad, shoulder_t, optical_depth);
-    if style_mode < 1.5 {
-        let profile = (1.0 - t) * (1.0 - t) * (1.0 + 0.65 * t);
-        let glyph_bend = min(thickness * 0.46, 13.0) * (1.0 - smoothstep(0.0, CLOCK_STROKE_RADIUS, depth));
-        edge_offset = eff_grad * select(thickness * 1.22 * profile, glyph_bend, is_liquid_text);
-    }
+    let bend = select(thickness * 1.22, min(thickness * 0.46, 13.0), is_liquid_text);
     // Launcher selection (27.25) travels with the CPU spring. Its lens
     // displaces only the backdrop, leaving overlay text and icons sharp.
     var row_offset = vec2<f32>(0.0);
@@ -1888,18 +1862,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         row_mask = smoothstep(-0.75, 0.75, d);
         if d > -0.75 {
             let n = rr_normal_fd(p, extent, 16.0);
-            let lip = clamp(d / 10.0, 0.0, 1.0);
-            let lens = shoulder_offset(n, lip, 14.0);
-            row_offset = row_mask * (lens - p * vec2<f32>(0.044, 0.22));
-            let facing = dot(n, normalize(vec2<f32>(-0.6, -0.8) - water_grad_bend));
-            let crest = 1.0 - smoothstep(0.12, 1.65, d);
-            let shoulder = 1.0 - smoothstep(0.0, 6.0, d);
-            row_glint = row_mask * (crest + 0.12 * shoulder)
-                * (0.04 + 0.72 * pow(max(facing, 0.0), 2.0) + 0.44 * pow(max(-facing, 0.0), 2.0));
+            let lip = 1.0 - smoothstep(0.0, 9.0, d);
+            row_offset = row_mask * (n * 13.0 * lip - p * vec2<f32>(0.05, 0.24));
+            let facing = dot(n, vec2<f32>(-0.6, -0.8));
+            row_glint = row_mask * (1.0 - smoothstep(0.0, 2.2, d))
+                * (0.035 + 0.55 * pow(max(facing, 0.0), 2.0) + 0.32 * pow(max(-facing, 0.0), 2.0));
         }
     }
 
-    let off_px = (edge_offset + dome_disp_px + water_disp_px + row_offset) * top_flush;
+    let off_px = (refract_dir * (bend * lens_profile) + dome_disp_px + water_disp_px + row_offset) * top_flush;
     let off_uv = off_px / params.surface_size;
 
     let debug_mode = params._pad.y;
@@ -1982,15 +1953,24 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var col: vec3<f32>;
 
     if style_mode >= 1.5 {
-        // One diffusion kernel follows the refracted ray. Keep the lip
-        // clear, with less scattering under a moving finger or selection.
-        let auto_radius = min(mix(2.8, 6.0, sheet), panel_limit);
-        let panel_radius = select(auto_radius, min(params.blur_radius, 48.0), params.blur_radius > 0.0);
-        let radius = select(panel_radius, clamp(params.blur_radius * 0.32, 2.0, 7.0), is_liquid_text);
-        let clarity = max(row_mask * 0.70, water_hover_falloff * 0.64);
-        let body = smoothstep(0.0, 0.72, shoulder_t);
-        let diffusion = sample_frost_blur(uv + off_uv, radius * body * (1.0 - clarity));
-        col = mix(sharp_col, diffusion, body * select(0.94, 0.76, is_liquid_text));
+        if is_liquid_text {
+            // Retain colour across the stroke while filtering texture behind it.
+            let body = smoothstep(0.0, 5.0, depth);
+            let radius = clamp(params.blur_radius * 0.48, 3.0, 12.0);
+            let frosted_txt = sample_frost_blur(uv + off_uv, radius * mix(0.25, 1.0, body));
+            col = mix(sharp_col, frosted_txt, mix(0.26, 0.74, body) - water_hover_falloff * 0.20);
+        } else {
+            // Resolve the bent image at the lip before diffusing the interior.
+            // Zero selects automatic diffusion, scaled down for compact controls.
+            let auto_radius = min(mix(4.0, 7.5, sheet), panel_limit);
+            let radius = select(auto_radius, min(params.blur_radius, 48.0), params.blur_radius > 0.0);
+            let body = smoothstep(0.0, 0.85, t);
+            let clarity = max(row_mask * 0.42, water_hover_falloff * 0.48);
+            let frost = sample_frost_blur(uv + off_uv, radius * mix(0.09, 1.0, body));
+            let detail = smoothstep(0.06, 0.36, length(sharp_col - frost));
+            let diffuse = sample_frost_blur(uv + off_uv, min(radius * 1.55, 48.0));
+            col = mix(mix(frost, diffuse, body * detail), sharp_col, clarity);
+        }
     } else if style_mode >= 0.5 {
         // ── 1.0: LUXURIOUS TRUE-COLOR FROSTED GLASSMORPHISM ──
         // Pure backdrop diffusion, 100% true backdrop color, zero fake white tint or contrast wash
@@ -2031,37 +2011,61 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let edge_rim = smoothstep(1.5, 0.0, depth) * 0.08 * top_flush;
             base_surface = vec3<f32>(0.0, 0.0, 0.0) + vec3<f32>(edge_rim);
         }
+    } else if style_mode >= 1.5 && is_liquid_text {
+        // Use the undistorted backdrop for contrast so a bright refracted
+        // stripe cannot flip the lighting halfway through a numeral.
+        let ambient = sample_frost_blur(uv, 14.0);
+        let luminance = dot(ambient, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let transition = select(0.22, 0.045, params.contrast_mode == 1.0);
+        let daylight = smoothstep(threshold - transition, threshold + transition, luminance);
+        let crest = 1.0 - smoothstep(0.3, 2.0, depth);
+        let shoulder = smoothstep(0.2, 1.8, depth) * (1.0 - smoothstep(1.8, 6.5, depth));
+        let reflection = crest * (0.16 + 0.52 * glint_power + 0.29 * pow(shadow_facing, 3.0))
+            + shoulder * (0.12 * glint_power + 0.055 * shadow_facing);
+        let caustic = water_edge_caustic * (0.24 + 0.36 * shadow_facing) + water_glint * 0.34;
+        let shine = (reflection * params.specular_strength + caustic) * effective_rim_boost;
+        // Transmit the local hue. Reserve absorption for near-white regions
+        // where the reflection alone would disappear into the wallpaper.
+        let pale = smoothstep(0.56, 0.92, luminance);
+        let absorption = pale * (0.25 + 0.12 * shoulder)
+            + daylight * shoulder * (0.05 + 0.15 * shadow_facing);
+        let body = mix(col, max(col, ambient), 0.18) * (1.0 - absorption);
+        // Pick up the local colour in the broad reflection. A neutral floor
+        // bounds saturation and keeps the stroke visible over pure black.
+        let sky = ambient + vec3<f32>(0.008, 0.012, 0.022);
+        let hue = sky / max(sky.r, max(sky.g, sky.b));
+        let reflected = mix(hue, vec3<f32>(1.0), 0.26 + 0.55 * daylight);
+        let glow = (0.095 + shoulder * 0.065 + water_hover_falloff * 0.04) * (1.0 - pale)
+            + 0.18 * clamp(params.inner_glow, 0.0, 1.0);
+        base_surface = mix(mix(body, reflected, glow), vec3<f32>(1.0), clamp(shine, 0.0, 1.0));
     } else if style_mode >= 1.5 {
-        // Opposing reflections roll around the bevel and fall to zero on the face.
-        let sweep = dot(local_px / half_size, vec2<f32>(0.48, -0.30));
-        let key = glint_power * (1.0 - 0.56 * smoothstep(-0.10, 0.78, sweep))
-            + 0.76 * pow(shadow_facing, 3.0) * smoothstep(-0.85, -0.05, sweep);
-        let crest = 1.0 - smoothstep(0.22, 1.65, depth);
-        let shoulder = 1.0 - smoothstep(0.0, 0.94, shoulder_t);
-        let inset = smoothstep(0.4, 2.0, depth) * shoulder;
-        let grazing = pow(1.0 - shoulder_t, 5.0) * params.fresnel_strength;
-        let pale = smoothstep(0.48, 0.92, local_luma);
-        let reflectivity = select(0.035, 0.092, is_liquid_text);
-        let reflection = crest * (0.72 * key + reflectivity)
-            + shoulder * (0.085 * key + select(0.0, 0.036, is_liquid_text))
-            + grazing * reflectivity;
-        let moving = water_edge_caustic * (0.16 + 0.56 * key) + water_glint * 0.32;
-        let shine = (reflection + moving) * params.specular_strength * top_flush;
-        let shade = inset * (0.08 + 0.14 * shadow_facing + 0.24 * pale) * top_flush;
-        let glow = select(0.0, 0.18 * clamp(params.inner_glow, 0.0, 1.0), is_liquid_text);
-        var transmitted = col * (1.0 - shade);
-        if is_liquid_text {
-            // Concentrate transmitted light across each curved stroke. Vary
-            // exposure with the backdrop, preserving its hue and deep blacks.
-            let contrast = select(1.0, 1.55, params.contrast_mode == 1.0);
-            let gain = 0.60 / sqrt(0.055 + local_luma) - 0.59 - 0.24 * pale;
-            let focus = smoothstep(0.0, 0.78, shoulder_t);
-            transmitted *= 1.0 + contrast * gain * focus;
-        } else {
-            transmitted = protect_ink(uv, transmitted, effective_light);
-        }
-        base_surface = mix(transmitted, vec3<f32>(1.0),
-            clamp((shine + row_glint) * effective_rim_boost + glow, 0.0, 1.0));
+        // A narrow reflection and a wider inset shadow separate the lens
+        // from both pale and dark backdrops without outlining the entire panel.
+        let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let bright = smoothstep(0.08, 0.82, luma);
+        // Two opposing reflections roll across the curved edge as the pointer moves.
+        let reflection = glint_power + 0.66 * pow(shadow_facing, 3.0);
+        let crest = 1.0 - smoothstep(0.25, 1.9, depth);
+        let inset = smoothstep(0.4, 1.8, depth) * (1.0 - smoothstep(1.8, 5.0, depth));
+        // Pale, low-detail surfaces need a dark return beside the glint.
+        let pale = smoothstep(0.60, 0.92, luma);
+        let shade = inset * (0.028 + 0.12 * shadow_facing + 0.14 * pale) * top_flush;
+        let shoulder = (1.0 - smoothstep(0.0, 7.0, depth)) * 0.13;
+        let shine = (crest + shoulder) * reflection * params.specular_strength * mix(0.52, 0.83, bright);
+        let highlight = (shine + water_edge_caustic * 0.24 + water_glint * 0.3) * top_flush;
+        // Preserve wallpaper hue while limiting luminance behind foreground ink.
+        let interior = smoothstep(0.0, 4.5, depth);
+        // Compress bright patches under white ink and lift dark patches
+        // under dark ink. Leave midtones and hue visible through the lens.
+        let weight = interior * mix(0.62, 1.0, sheet);
+        let dark = col / (1.0 + luma * 3.6 * weight) + vec3<f32>(0.013);
+        let lift = weight * (0.085 + 0.19 * (1.0 - smoothstep(0.0, 0.32, luma)));
+        let light = mix(col, vec3<f32>(1.0), lift);
+        let body_color = mix(dark, light, effective_light);
+        let row_tint = mix(vec3<f32>(1.0), vec3<f32>(0.24, 0.35, 0.48), pale * effective_light);
+        let selected = mix(body_color, row_tint, row_mask * mix(0.065, 0.20, effective_light));
+        base_surface = mix(selected * (1.0 - shade), vec3<f32>(1.0),
+            clamp((highlight + row_glint) * effective_rim_boost, 0.0, 1.0));
     } else if effective_light > 0.5 {
         // ── LIGHT / WHITE BACKDROP: CRYSTALLINE SPECULAR GLINT + SHADOW-SIDE OPTICAL GROUNDING ──
         if is_liquid_text {
@@ -2164,7 +2168,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         fin_a = clamp(params.tint.z, 0.0, 1.0);
     }
 
-    let aa = select(1.0 - smoothstep(aa_width - 1.0, aa_width, sdf), glyph_coverage, params.padding == 40.25);
+    let aa = select(1.0 - smoothstep(-1.0, 0.0, sdf), glyph_coverage, params.padding == 40.25);
     // On a transparent desktop surface the compositor blends encoded pixels.
     // Applying coverage before the hardware sRGB conversion creates white fringes.
     let opacity = fin_a * aa;
