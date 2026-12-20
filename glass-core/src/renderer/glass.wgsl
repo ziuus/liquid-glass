@@ -1962,14 +1962,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         } else {
             // Resolve the bent image at the lip before diffusing the interior.
             // Zero selects automatic diffusion, scaled down for compact controls.
-            let auto_radius = min(mix(4.0, 7.5, sheet), panel_limit);
-            let radius = select(auto_radius, min(params.blur_radius, 48.0), params.blur_radius > 0.0);
+            // Liquid glass transmits the wallpaper. Keep diffusion local to
+            // the softened ray field instead of fogging the whole pane.
+            let auto_radius = min(mix(1.75, 3.0, sheet), panel_limit);
+            let radius = select(auto_radius, min(params.blur_radius * 0.24, 16.0), params.blur_radius > 0.0);
             let body = smoothstep(0.0, 0.85, t);
-            let clarity = max(row_mask * 0.42, water_hover_falloff * 0.48);
+            let clarity = max(row_mask * 0.56, water_hover_falloff * 0.62);
             let frost = sample_frost_blur(uv + off_uv, radius * mix(0.09, 1.0, body));
             let detail = smoothstep(0.06, 0.36, length(sharp_col - frost));
-            let diffuse = sample_frost_blur(uv + off_uv, min(radius * 1.55, 48.0));
-            col = mix(mix(frost, diffuse, body * detail), sharp_col, clarity);
+            let diffuse = sample_frost_blur(uv + off_uv, min(radius * 1.30, 20.0));
+            col = mix(mix(frost, diffuse, body * detail * 0.34), sharp_col, clarity);
         }
     } else if style_mode >= 0.5 {
         // ── 1.0: LUXURIOUS TRUE-COLOR FROSTED GLASSMORPHISM ──
@@ -2044,22 +2046,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
         let bright = smoothstep(0.08, 0.82, luma);
         // Two opposing reflections roll across the curved edge as the pointer moves.
-        let reflection = glint_power + 0.66 * pow(shadow_facing, 3.0);
+        let reflection = glint_power + 0.82 * pow(shadow_facing, 3.0);
         let crest = 1.0 - smoothstep(0.25, 1.9, depth);
         let inset = smoothstep(0.4, 1.8, depth) * (1.0 - smoothstep(1.8, 5.0, depth));
         // Pale, low-detail surfaces need a dark return beside the glint.
         let pale = smoothstep(0.60, 0.92, luma);
-        let shade = inset * (0.028 + 0.12 * shadow_facing + 0.14 * pale) * top_flush;
-        let shoulder = (1.0 - smoothstep(0.0, 7.0, depth)) * 0.13;
-        let shine = (crest + shoulder) * reflection * params.specular_strength * mix(0.52, 0.83, bright);
+        let shade = inset * (0.018 + 0.075 * shadow_facing + 0.065 * pale) * top_flush;
+        let shoulder = (1.0 - smoothstep(0.0, 5.5, depth)) * 0.19;
+        let shine = (crest + shoulder) * reflection * params.specular_strength * mix(0.72, 1.05, bright);
         let highlight = (shine + water_edge_caustic * 0.24 + water_glint * 0.3) * top_flush;
         // Preserve wallpaper hue while limiting luminance behind foreground ink.
         let interior = smoothstep(0.0, 4.5, depth);
         // Compress bright patches under white ink and lift dark patches
         // under dark ink. Leave midtones and hue visible through the lens.
         let weight = interior * mix(0.62, 1.0, sheet);
-        let dark = col / (1.0 + luma * 3.6 * weight) + vec3<f32>(0.013);
-        let lift = weight * (0.085 + 0.19 * (1.0 - smoothstep(0.0, 0.32, luma)));
+        let dark = col / (1.0 + luma * 1.35 * weight) + vec3<f32>(0.004);
+        let lift = weight * (0.025 + 0.055 * (1.0 - smoothstep(0.0, 0.32, luma)));
         let light = mix(col, vec3<f32>(1.0), lift);
         let body_color = mix(dark, light, effective_light);
         let row_tint = mix(vec3<f32>(1.0), vec3<f32>(0.24, 0.35, 0.48), pale * effective_light);
