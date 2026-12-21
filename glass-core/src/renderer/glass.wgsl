@@ -2090,17 +2090,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let shoulder = lip_entry * (1.0 - smoothstep(0.5, 7.5, depth)) * 0.12;
         let shine = (crest + shoulder) * reflection * params.specular_strength * mix(0.62, 0.96, bright);
         let highlight = (shine + water_edge_caustic * 0.24 + water_glint * 0.3) * top_flush;
-        // Preserve wallpaper hue while limiting luminance behind foreground ink.
-        let interior = smoothstep(0.0, 4.5, depth);
-        // Compress bright patches under white ink and lift dark patches
-        // under dark ink. Leave midtones and hue visible through the lens.
-        let weight = interior * mix(0.62, 1.0, sheet);
-        let dark = col / (1.0 + luma * 1.35 * weight) + vec3<f32>(0.004);
-        let lift = weight * (0.075 + 0.22 * (1.0 - smoothstep(0.0, 0.45, luma)));
-        let light = mix(col, vec3<f32>(1.0), lift);
-        let body_color = mix(dark, light, effective_light);
-        let row_tint = mix(vec3<f32>(1.0), vec3<f32>(0.24, 0.35, 0.48), pale * effective_light);
-        let selected = mix(body_color, row_tint, row_mask * mix(0.065, 0.20, effective_light));
+        // Pure liquid glass transmission: zero white veil, zero dark wash, zero tint overlay.
+        // Selected launcher rows stay purely optical via Snell offset and rim glint.
+        let body_color = col;
+        let selected = body_color;
         base_surface = mix(selected * (1.0 - shade), vec3<f32>(1.0),
             clamp((highlight + row_glint) * effective_rim_boost, 0.0, 1.0));
     } else if effective_light > 0.5 {

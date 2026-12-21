@@ -906,13 +906,13 @@ fn test_render_calibration_snapshots() {
         )
         .await;
 
-        // Calibration targets bound panel exposure while allowing the
-        // transmitted wallpaper hue and brightness to remain visible.
-        for (is_light, color, expected) in [
-            (0.0, [35u8, 72, 122, 255], [46, 73, 115]),
-            (0.0, [185, 217, 232, 255], [113, 132, 141]),
-            (1.0, [35, 72, 122, 255], [137, 146, 167]),
-            (1.0, [185, 217, 232, 255], [192, 220, 234]),
+        // Pure liquid glass preserves the transmitted wallpaper color
+        // without adding a white veil or dark wash across the pane.
+        for (is_light, color) in [
+            (0.0, [35u8, 72, 122, 255]),
+            (0.0, [185, 217, 232, 255]),
+            (1.0, [35, 72, 122, 255]),
+            (1.0, [185, 217, 232, 255]),
         ] {
             let cfg = RenderTestConfig {
                 width: 128,
@@ -940,13 +940,12 @@ fn test_render_calibration_snapshots() {
             let center = ((cfg.height / 2 * cfg.width + cfg.width / 2) * 4) as usize;
             for c in 0..3 {
                 assert!(
-                    pixels[center + c].abs_diff(expected[c]) <= 80,
-                    "unexpected glass exposure for {color:?}, is_light={is_light}: {:?}",
+                    pixels[center + c].abs_diff(color[c]) <= 6,
+                    "expected pure glass transmission for {color:?}, is_light={is_light}: {:?}",
                     &pixels[center..center + 3]
                 );
             }
-            // Sample the first fully covered pixel. A bright backdrop beneath
-            // white ink is deliberately compressed, even under the glint.
+            // Sample the first fully covered pixel near the upper rim.
             let rim = ((cfg.width + cfg.width / 2) * 4) as usize;
             assert!(
                 pixels[rim] > pixels[center],
