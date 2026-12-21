@@ -147,6 +147,8 @@ pub fn draw_vector_icon(
     if color[3] == 0 {
         return;
     }
+    let cx = cx.round();
+    let cy = cy.round();
     let scale = size_px / 24.0;
     let half_sw = stroke_px * 0.5;
     let flat = flatten_cmds(cmds, scale, cx, cy);

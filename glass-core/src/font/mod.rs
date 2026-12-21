@@ -337,6 +337,7 @@ impl UIFont {
         let scale = PxScale::from(size * Self::global_scale());
         let scaled = font.as_scaled(scale);
         let mut pen_x = x;
+        let baseline_y = y.round();
 
         let is_dark_ink =
             (color[0] as u32 * 299 + color[1] as u32 * 587 + color[2] as u32 * 114) < 115_000;
@@ -347,7 +348,7 @@ impl UIFont {
             let glyph = scaled.scaled_glyph(ch);
             let adv = scaled.h_advance(glyph.id);
             let mut positioned = glyph;
-            positioned.position = point(pen_x, y);
+            positioned.position = point(pen_x, baseline_y);
 
             if let Some(outlined) = font.outline_glyph(positioned) {
                 let bounds = outlined.px_bounds();

@@ -60,9 +60,11 @@ fn decode_srgb(srgb: vec3<f32>) -> vec3<f32> {
     return select(lo, hi, srgb > vec3<f32>(0.04045));
 }
 
-// Decode premultiplied sRGB UI overlay pixels to premultiplied linear without darkening anti-aliased edges.
+// Decode premultiplied sRGB UI overlay pixels to premultiplied linear without bilinear smearing.
 fn sample_overlay_linear(uv: vec2<f32>) -> vec4<f32> {
-    let c = textureSampleLevel(overlay_texture, background_sampler, uv, 0.0);
+    let max_coord = max(vec2<i32>(params.surface_size) - vec2<i32>(1), vec2<i32>(0));
+    let at = clamp(vec2<i32>(uv * params.surface_size), vec2<i32>(0), max_coord);
+    let c = textureLoad(overlay_texture, at, 0);
     if c.a <= 0.0001 {
         return vec4<f32>(0.0);
     }
@@ -2001,12 +2003,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             // Calm areas stay razor-sharp; high-contrast twigs soften just enough
             // for solid text legibility without losing the clear liquid glass look.
             let body = smoothstep(0.0, 0.85, t);
-            let frost_r = min(7.5, max(panel_limit, 4.0));
+            let frost_r = min(10.5, max(panel_limit, 4.0));
             let frost_span = sample_frost_with_span(uv + off_uv, frost_r * mix(0.15, 1.0, body));
             let frost = frost_span.rgb;
-            let busy = smoothstep(0.18, 0.48, frost_span.a);
-            let detail = smoothstep(0.06, 0.34, length(sharp_col - frost));
-            let adaptive = sheet * busy * body * 0.62;
+            let busy = smoothstep(0.14, 0.42, frost_span.a);
+            let detail = smoothstep(0.05, 0.30, length(sharp_col - frost));
+            let adaptive = sheet * busy * body * 0.80;
             let wake = max(row_mask * 0.24, water_hover_falloff * 0.18) * body * detail;
             col = mix(sharp_col, frost, max(adaptive, wake));
         }
