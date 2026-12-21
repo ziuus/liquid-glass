@@ -1994,16 +1994,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let frosted_txt = sample_frost_blur(uv + off_uv, radius * mix(0.25, 1.0, body));
             col = mix(sharp_col, frosted_txt, mix(0.26, 0.74, body) - water_hover_falloff * 0.20);
         } else {
-            // Variance-adaptive optical blur on text panels only (Dock stays 0 px).
-            // Calm/uniform wallpapers stay sharp; high-contrast twigs/leaves average out
-            // into pure local color with zero tint or veil.
+            // Subtle variance-adaptive optical blur on busy text panels only (Dock stays 0 px).
+            // Calm areas stay razor-sharp; high-contrast twigs soften just enough
+            // for solid text legibility without losing the clear liquid glass look.
             let body = smoothstep(0.0, 0.85, t);
-            let frost_r = min(13.0, max(panel_limit, 4.0));
+            let frost_r = min(7.5, max(panel_limit, 4.0));
             let frost_span = sample_frost_with_span(uv + off_uv, frost_r * mix(0.15, 1.0, body));
             let frost = frost_span.rgb;
-            let busy = smoothstep(0.10, 0.36, frost_span.a);
-            let detail = smoothstep(0.04, 0.28, length(sharp_col - frost));
-            let adaptive = sheet * busy * body * 0.92;
+            let busy = smoothstep(0.18, 0.48, frost_span.a);
+            let detail = smoothstep(0.06, 0.34, length(sharp_col - frost));
+            let adaptive = sheet * busy * body * 0.62;
             let wake = max(row_mask * 0.24, water_hover_falloff * 0.18) * body * detail;
             col = mix(sharp_col, frost, max(adaptive, wake));
         }
