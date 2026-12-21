@@ -252,8 +252,8 @@ fn sample_frost_with_span(uv: vec2<f32>, radius: f32) -> vec4<f32> {
     var min_luma = center_luma;
     var max_luma = center_luma;
 
-    for (var i = 0.0; i < 32.0; i += 1.0) {
-        let t = (i + 0.5) / 32.0;
+    for (var i = 0.0; i < 16.0; i += 1.0) {
+        let t = (i + 0.5) / 16.0;
         let r = sqrt(t);
         let theta = i * golden_angle;
         let offset = vec2<f32>(r * cos(theta), r * sin(theta)) * rad_uv;
@@ -1941,16 +1941,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(r_disp, mag, b_disp, 1.0);
     }
 
-    // Smooth 7-tap spectral Cauchy dispersion: active along the refractive bevel rim
+    // Smooth 7-tap spectral Cauchy dispersion along the refractive bevel rim;
+    // interior pixels without dispersion take a single texture tap.
     let rim_factor = smoothstep(bezel * 1.2, 0.0, depth);
     let disp_mask = max(rim_factor, row_rim);
     let disp = clamp(select(0.12, params.dispersion, params.dispersion >= 0.01) + water_edge_caustic * 0.05 + row_rim * (0.05 + 0.09 * row_speed), 0.08, 0.24) * disp_mask;
     var sharp_col = vec3<f32>(0.0);
-    var wsum = vec3<f32>(0.0);
-    for (var i = 0; i < 7; i += 1) {
-        let f = f32(i) / 6.0; // 0 = red end, 1 = blue end
-        let w = vec3<f32>(1.0 - f, 1.0 - abs(2.0 * f - 1.0), f);
-        let raw_uv = uv + off_uv * (1.0 + (f - 0.5) * 2.0 * disp);
+    if disp <= 0.001 {
+        let raw_uv = uv + off_uv;
         let mx = select(raw_uv.x, -raw_uv.x, raw_uv.x < 0.0);
         let my = select(raw_uv.y, -raw_uv.y, raw_uv.y < 0.0);
         let sample_uv = clamp(
@@ -1958,10 +1956,25 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             vec2<f32>(0.001),
             vec2<f32>(0.999),
         );
-        sharp_col += w * textureSampleLevel(background_texture, background_sampler, sample_uv, 0.0).rgb;
-        wsum += w;
+        sharp_col = textureSampleLevel(background_texture, background_sampler, sample_uv, 0.0).rgb;
+    } else {
+        var wsum = vec3<f32>(0.0);
+        for (var i = 0; i < 7; i += 1) {
+            let f = f32(i) / 6.0; // 0 = red end, 1 = blue end
+            let w = vec3<f32>(1.0 - f, 1.0 - abs(2.0 * f - 1.0), f);
+            let raw_uv = uv + off_uv * (1.0 + (f - 0.5) * 2.0 * disp);
+            let mx = select(raw_uv.x, -raw_uv.x, raw_uv.x < 0.0);
+            let my = select(raw_uv.y, -raw_uv.y, raw_uv.y < 0.0);
+            let sample_uv = clamp(
+                vec2<f32>(select(mx, 2.0 - mx, mx > 1.0), select(my, 2.0 - my, my > 1.0)),
+                vec2<f32>(0.001),
+                vec2<f32>(0.999),
+            );
+            sharp_col += w * textureSampleLevel(background_texture, background_sampler, sample_uv, 0.0).rgb;
+            wsum += w;
+        }
+        sharp_col = sharp_col / wsum;
     }
-    sharp_col = sharp_col / wsum;
 
     // Dynamic local background luminance adaptation:
     // Panels honor the surface `is_light` contract matching their CPU text ink;
@@ -2018,6 +2031,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let radius = clamp(params.blur_radius * 0.48, 3.0, 12.0);
             let frosted_txt = sample_frost_blur(uv + off_uv, radius * mix(0.25, 1.0, body));
             col = mix(sharp_col, frosted_txt, mix(0.26, 0.74, body) - water_hover_falloff * 0.20);
+        } else if sheet <= 0.001 && row_mask <= 0.001 {
+            // Dock & compact pills stay razor-sharp with zero frost taps.
+            col = sharp_col;
         } else {
             // Subtle variance-adaptive optical blur on busy text panels only (Dock stays 0 px).
             // Calm areas stay razor-sharp; high-contrast twigs soften just enough
