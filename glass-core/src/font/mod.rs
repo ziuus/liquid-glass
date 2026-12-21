@@ -341,8 +341,8 @@ impl UIFont {
 
         let is_dark_ink =
             (color[0] as u32 * 299 + color[1] as u32 * 587 + color[2] as u32 * 114) < 115_000;
-        // Compensate linear-framebuffer alpha blending so dark Quicksand stems match macOS weight.
-        let gamma_exp = if is_dark_ink { 0.72f32 } else { 0.94f32 };
+        // Compensate linear-framebuffer alpha blending for dark ink while keeping light ink sleek.
+        let gamma_exp = if is_dark_ink { 0.74f32 } else { 1.04f32 };
 
         for ch in text.chars() {
             let glyph = scaled.scaled_glyph(ch);
