@@ -1843,7 +1843,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if style_mode >= 1.5 {
         let dome_norm = local_px / half_size;
         let r_sq = clamp(dot(dome_norm, dome_norm), 0.0, 1.0);
-        let dome_curve = 0.045; // Crystalline optical depth (natural clarity without warping striped wallpapers)
+        let dome_curve = 0.012; // Keep the pane crisp; concentrate refraction at the meniscus.
         let dome_weight = smoothstep(0.0, bezel * 1.4, depth);
         // Optical lens magnification: gentle ray deflection preserving wallpaper aesthetics
         dome_disp_px = -dome_norm * (1.0 - r_sq * 0.45) * (min(half_size.x, half_size.y) * dome_curve) * dome_weight;
@@ -1964,14 +1964,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             // Zero selects automatic diffusion, scaled down for compact controls.
             // Liquid glass transmits the wallpaper. Keep diffusion local to
             // the softened ray field instead of fogging the whole pane.
-            let auto_radius = min(mix(1.75, 3.0, sheet), panel_limit);
-            let radius = select(auto_radius, min(params.blur_radius * 0.24, 16.0), params.blur_radius > 0.0);
+            let auto_radius = min(mix(0.35, 0.45, sheet), panel_limit);
+            let radius = select(auto_radius, min(params.blur_radius * 0.04, 2.0), params.blur_radius > 0.0);
             let body = smoothstep(0.0, 0.85, t);
-            let clarity = max(row_mask * 0.56, water_hover_falloff * 0.62);
+            let clarity = max(row_mask * 0.70, water_hover_falloff * 0.72);
             let frost = sample_frost_blur(uv + off_uv, radius * mix(0.09, 1.0, body));
             let detail = smoothstep(0.06, 0.36, length(sharp_col - frost));
-            let diffuse = sample_frost_blur(uv + off_uv, min(radius * 1.30, 20.0));
-            col = mix(mix(frost, diffuse, body * detail * 0.34), sharp_col, clarity);
+            // The base pane stays optically clear. Softness is confined to
+            // selection and pointer wakes, where it follows the moving lens.
+            col = mix(sharp_col, frost, max(row_mask * 0.24, water_hover_falloff * 0.18) * body * detail);
         }
     } else if style_mode >= 0.5 {
         // ── 1.0: LUXURIOUS TRUE-COLOR FROSTED GLASSMORPHISM ──
