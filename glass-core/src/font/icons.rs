@@ -355,3 +355,97 @@ pub const ICON_CLOCK: &[IconCmd] = &[
     IconCmd::Line(12.0, 12.0),
     IconCmd::Line(15.8, 14.2),
 ];
+
+pub const ICON_WIFI: &[IconCmd] = &[
+    IconCmd::Move(5.0, 12.6),
+    IconCmd::Cubic(8.9, 8.8, 15.1, 8.8, 19.0, 12.6),
+    IconCmd::Move(8.5, 16.2),
+    IconCmd::Cubic(10.4, 14.3, 13.6, 14.3, 15.5, 16.2),
+    IconCmd::Move(2.0, 9.0),
+    IconCmd::Cubic(7.5, 3.6, 16.5, 3.6, 22.0, 9.0),
+    IconCmd::FillCircle(12.0, 19.5, 1.3),
+];
+
+pub const ICON_BLUETOOTH: &[IconCmd] = &[
+    IconCmd::Move(7.0, 7.0),
+    IconCmd::Line(17.0, 17.0),
+    IconCmd::Line(12.0, 21.5),
+    IconCmd::Line(12.0, 2.5),
+    IconCmd::Line(17.0, 7.0),
+    IconCmd::Line(7.0, 17.0),
+];
+
+pub const ICON_VOLUME: &[IconCmd] = &[
+    IconCmd::Move(11.0, 5.0),
+    IconCmd::Line(6.0, 9.0),
+    IconCmd::Line(2.5, 9.0),
+    IconCmd::Line(2.5, 15.0),
+    IconCmd::Line(6.0, 15.0),
+    IconCmd::Line(11.0, 19.0),
+    IconCmd::Line(11.0, 5.0),
+    IconCmd::Move(15.5, 8.5),
+    IconCmd::Cubic(17.5, 10.5, 17.5, 13.5, 15.5, 15.5),
+    IconCmd::Move(18.8, 6.0),
+    IconCmd::Cubic(22.0, 9.5, 22.0, 14.5, 18.8, 18.0),
+];
+
+pub const ICON_VOLUME_OFF: &[IconCmd] = &[
+    IconCmd::Move(11.0, 5.0),
+    IconCmd::Line(6.0, 9.0),
+    IconCmd::Line(2.5, 9.0),
+    IconCmd::Line(2.5, 15.0),
+    IconCmd::Line(6.0, 15.0),
+    IconCmd::Line(11.0, 19.0),
+    IconCmd::Line(11.0, 5.0),
+    IconCmd::Move(16.0, 9.5),
+    IconCmd::Line(21.5, 14.5),
+    IconCmd::Move(21.5, 9.5),
+    IconCmd::Line(16.0, 14.5),
+];
+
+pub const ICON_SUN: &[IconCmd] = &[
+    IconCmd::Circle(12.0, 12.0, 4.0),
+    IconCmd::Move(12.0, 2.5),
+    IconCmd::Line(12.0, 4.5),
+    IconCmd::Move(12.0, 19.5),
+    IconCmd::Line(12.0, 21.5),
+    IconCmd::Move(2.5, 12.0),
+    IconCmd::Line(4.5, 12.0),
+    IconCmd::Move(19.5, 12.0),
+    IconCmd::Line(21.5, 12.0),
+    IconCmd::Move(5.3, 5.3),
+    IconCmd::Line(6.7, 6.7),
+    IconCmd::Move(17.3, 17.3),
+    IconCmd::Line(18.7, 18.7),
+    IconCmd::Move(5.3, 18.7),
+    IconCmd::Line(6.7, 17.3),
+    IconCmd::Move(17.3, 6.7),
+    IconCmd::Line(18.7, 5.3),
+];
+
+pub const ICON_CAMERA: &[IconCmd] = &[
+    IconCmd::RoundRect(12.0, 13.0, 9.0, 6.5, 2.5),
+    IconCmd::Move(8.5, 6.5),
+    IconCmd::Line(9.8, 4.5),
+    IconCmd::Line(14.2, 4.5),
+    IconCmd::Line(15.5, 6.5),
+    IconCmd::Circle(12.0, 13.0, 3.0),
+];
+
+pub const ICON_REFRESH: &[IconCmd] = &[
+    IconCmd::Move(20.0, 12.0),
+    IconCmd::Cubic(20.0, 16.4, 16.4, 20.0, 12.0, 20.0),
+    IconCmd::Cubic(7.6, 20.0, 4.0, 16.4, 4.0, 12.0),
+    IconCmd::Cubic(4.0, 7.6, 7.6, 4.0, 12.0, 4.0),
+    IconCmd::Cubic(15.2, 4.0, 17.9, 5.9, 19.2, 8.5),
+    IconCmd::Move(20.0, 4.5),
+    IconCmd::Line(19.5, 8.8),
+    IconCmd::Line(15.5, 8.2),
+];
+
+pub const ICON_GRID: &[IconCmd] = &[
+    IconCmd::RoundRect(7.0, 7.0, 3.5, 3.5, 1.0),
+    IconCmd::RoundRect(17.0, 7.0, 3.5, 3.5, 1.0),
+    IconCmd::RoundRect(7.0, 17.0, 3.5, 3.5, 1.0),
+    IconCmd::RoundRect(17.0, 17.0, 3.5, 3.5, 1.0),
+];

@@ -5,7 +5,7 @@
 use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont, VariableFont};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-mod icons;
+pub mod icons;
 
 #[inline]
 pub(crate) fn blend_premul_px(buf: &mut [u8], idx: usize, color: [u8; 4], cov: f32) {
