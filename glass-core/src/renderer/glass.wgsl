@@ -2036,18 +2036,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             // Dock & compact pills stay razor-sharp with zero frost taps.
             col = sharp_col;
         } else {
-            // Subtle variance-adaptive optical blur on busy text panels only (Dock stays 0 px).
-            // Calm areas stay razor-sharp; high-contrast twigs soften just enough
-            // for solid text legibility without losing the clear liquid glass look.
+            // Smooth, continuous Apple Liquid Glass optical frost on text-bearing sheets;
+            // the outer refractive bevel rim stays razor-sharp while the interior softly
+            // diffuses background noise without any color veil or blotchy patches.
             let body = smoothstep(0.0, 0.85, t);
-            let frost_r = min(10.5, max(panel_limit, 4.0));
-            let frost_span = sample_frost_with_span(uv + off_uv, frost_r * mix(0.15, 1.0, body));
-            let frost = frost_span.rgb;
-            let busy = smoothstep(0.14, 0.42, frost_span.a);
-            let detail = smoothstep(0.05, 0.30, length(sharp_col - frost));
-            let adaptive = sheet * busy * body * 0.80;
-            let wake = row_mask * 0.24 * body * detail;
-            col = mix(sharp_col, frost, max(adaptive, wake));
+            let frost_r = min(8.0, max(panel_limit, 4.0));
+            let frost = sample_frost_blur(uv + off_uv, frost_r * mix(0.20, 1.0, body));
+            let frost_mix = clamp(sheet * body * 0.62 + row_mask * 0.18 * body, 0.0, 0.72);
+            col = mix(sharp_col, frost, frost_mix);
         }
     } else if style_mode >= 0.5 {
         // ── 1.0: LUXURIOUS TRUE-COLOR FROSTED GLASSMORPHISM ──
@@ -2135,8 +2131,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // Keep the specular lip slightly inside the AA edge so dark backgrounds
         // never pick up a sharp wireframe halo or pinched end caps.
         let lip_entry = smoothstep(0.0, 0.85, depth);
-        let reflection = 0.80 * glint_power + 0.44 * pow(shadow_facing, 2.8);
-        let crest = lip_entry * (1.0 - smoothstep(0.85, 2.5, depth)) * 0.72;
+        let reflection = 0.74 * glint_power + 0.34 * pow(shadow_facing, 2.8);
+        let crest = lip_entry * (1.0 - smoothstep(0.85, 2.5, depth)) * 0.56;
         let inset = smoothstep(0.6, 2.2, depth) * (1.0 - smoothstep(2.2, 6.0, depth));
         // Pale, low-detail surfaces need a dark return beside the glint.
         let pale = smoothstep(0.60, 0.92, luma);
