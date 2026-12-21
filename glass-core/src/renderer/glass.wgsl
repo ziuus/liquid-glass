@@ -1714,7 +1714,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     //   1.0 = Attached Straight (flush against screen edge, sharp 90-degree corners)
     //   2.0 = Attached Curved/Notch (flush against screen edge, smooth outward fillet wings)
     let is_liquid_text = (params.padding >= 39.5 && params.padding <= 40.5);
-    let is_dockable = (params.padding >= 24.9 && params.padding <= 28.5);
+    let is_dockable = (params.padding >= 24.9 && params.padding <= 28.5 && params.padding != 27.25);
     let is_bottom_dock = (params.padding >= 27.9 && params.padding <= 28.5);
     let edge_style = params.deformation;
     let is_attached = (is_dockable && edge_style >= 0.9);
@@ -1888,25 +1888,51 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let bend = select(thickness * 1.22, min(thickness * 0.46, 13.0), is_liquid_text);
     // Launcher selection (27.25) travels with the CPU spring. Its lens
     // displaces only the backdrop, leaving overlay text and icons sharp.
+    // params.deformation carries signed normalized velocity (-1..1).
     var row_offset = vec2<f32>(0.0);
     var row_mask = 0.0;
     var row_glint = 0.0;
+    var row_rim = 0.0;
+    var row_speed = 0.0;
+    var side_wake_offset = vec2<f32>(0.0);
+    var side_wake_glint = 0.0;
     if params.padding == 27.25 && style_mode >= 1.5 {
+        let row_vel = clamp(params.deformation, -1.0, 1.0);
+        row_speed = abs(row_vel);
         let p = local_px - vec2<f32>(0.0, params.tint.x);
-        let extent = vec2<f32>(params.tint.y, params.curvature);
-        let d = -rr_sdf(p, extent, 16.0);
+        // Viscoelastic droplet deformation: leading edge bulges slightly,
+        // trailing edge tapers, and side walls curve inward at speed.
+        let y_norm = clamp(p.y / max(params.curvature, 1.0), -1.0, 1.0);
+        let lead_taper = row_vel * 0.018 * y_norm;
+        let waist_pinch = row_speed * 0.014 * (1.0 - abs(y_norm));
+        let extent = vec2<f32>(params.tint.y * (1.0 + lead_taper - waist_pinch), params.curvature);
+        let row_r = 16.0 + 4.5 * row_speed;
+        let d = -rr_sdf(p, extent, row_r);
         row_mask = smoothstep(-0.75, 0.75, d);
         if d > -0.75 {
-            let n = rr_normal_fd(p, extent, 16.0);
-            let lip = 1.0 - smoothstep(0.0, 9.0, d);
-            row_offset = row_mask * (n * 13.0 * lip - p * vec2<f32>(0.05, 0.24));
+            let n = rr_normal_fd(p, extent, row_r);
+            let lip = 1.0 - smoothstep(0.0, 9.0 + 4.0 * row_speed, d);
+            row_offset = row_mask * (n * (13.0 + 10.0 * row_speed) * lip - p * vec2<f32>(0.05, 0.24));
+            row_rim = row_mask * (1.0 - smoothstep(0.0, 4.5 + 2.5 * row_speed, d));
             let facing = dot(n, vec2<f32>(-0.6, -0.8));
-            row_glint = row_mask * (1.0 - smoothstep(0.0, 2.2, d))
-                * (0.035 + 0.55 * pow(max(facing, 0.0), 2.0) + 0.32 * pow(max(-facing, 0.0), 2.0));
+            let dir_sign = select(-1.0, 1.0, row_vel >= 0.0);
+            let lead_flare = pow(max(n.y * dir_sign, 0.0), 1.6) * 0.42 * row_speed;
+            let side_flare = pow(abs(n.x), 1.6) * 0.36 * row_speed;
+            row_glint = row_mask * (1.0 - smoothstep(0.0, 2.2 + 0.8 * row_speed, d))
+                * (0.035 + 0.55 * pow(max(facing, 0.0), 2.0) + 0.32 * pow(max(-facing, 0.0), 2.0) + lead_flare + side_flare);
         }
+        // Coupling wake along the left & right side bezels of the Launcher container
+        let dy = local_px.y - params.tint.x;
+        let trail_bias = select(1.0, 1.45, dy * row_vel < 0.0);
+        let band_sigma = params.curvature * 1.15 * trail_bias + 14.0 * row_speed;
+        let side_band = exp(-pow(dy / max(band_sigma, 1.0), 2.0));
+        let on_side_wall = pow(abs(grad_2d.x), 1.8) * smoothstep(8.5, 0.0, depth);
+        let side_wake = on_side_wall * side_band;
+        side_wake_offset = grad_2d * side_wake * (2.5 + 6.0 * row_speed);
+        side_wake_glint = side_wake * (0.24 + 0.56 * row_speed);
     }
 
-    let off_px = (refract_dir * (bend * lens_profile) + dome_disp_px + water_disp_px + row_offset) * top_flush;
+    let off_px = (refract_dir * (bend * lens_profile) + dome_disp_px + water_disp_px + row_offset + side_wake_offset) * top_flush;
     let off_uv = off_px / params.surface_size;
 
     let debug_mode = params._pad.y;
@@ -1924,7 +1950,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Smooth 7-tap spectral Cauchy dispersion: active along the refractive bevel rim
     let rim_factor = smoothstep(bezel * 1.2, 0.0, depth);
-    let disp = clamp(select(0.12, params.dispersion, params.dispersion >= 0.01) + water_edge_caustic * 0.05, 0.08, 0.20) * rim_factor;
+    let disp_mask = max(rim_factor, row_rim);
+    let disp = clamp(select(0.12, params.dispersion, params.dispersion >= 0.01) + water_edge_caustic * 0.05 + row_rim * (0.04 + 0.07 * row_speed), 0.08, 0.22) * disp_mask;
     var sharp_col = vec3<f32>(0.0);
     var wsum = vec3<f32>(0.0);
     for (var i = 0; i < 7; i += 1) {
@@ -2112,7 +2139,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let body_color = col;
         let selected = body_color;
         base_surface = mix(selected * (1.0 - shade), vec3<f32>(1.0),
-            clamp((highlight + row_glint) * effective_rim_boost, 0.0, 1.0));
+            clamp((highlight + row_glint + side_wake_glint) * effective_rim_boost, 0.0, 1.0));
     } else if effective_light > 0.5 {
         // ── LIGHT / WHITE BACKDROP: CRYSTALLINE SPECULAR GLINT + SHADOW-SIDE OPTICAL GROUNDING ──
         if is_liquid_text {
