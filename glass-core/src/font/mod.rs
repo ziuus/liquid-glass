@@ -341,8 +341,8 @@ impl UIFont {
 
         let is_dark_ink =
             (color[0] as u32 * 299 + color[1] as u32 * 587 + color[2] as u32 * 114) < 115_000;
-        // Dark ink gets gentle stem preservation; light ink slightly trims dark-mode bloom.
-        let gamma_exp = if is_dark_ink { 1.0f32 } else { 1.22f32 };
+        // CoreText-style gentle stem darkening keeps Quicksand descriptions crisp and never wispy.
+        let gamma_exp = if is_dark_ink { 0.88f32 } else { 0.96f32 };
 
         for ch in text.chars() {
             let glyph = scaled.scaled_glyph(ch);
