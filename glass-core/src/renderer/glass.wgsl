@@ -1908,7 +1908,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let extent = vec2<f32>(params.tint.y * (1.0 + lead_taper - waist_pinch), params.curvature);
         let row_r = 16.0 + 6.0 * row_speed;
         let d = -rr_sdf(p, extent, row_r);
-        row_mask = smoothstep(-0.75, 0.75, d);
+        let inner_safe = smoothstep(0.5, 2.0, depth);
+        row_mask = smoothstep(-0.75, 0.75, d) * inner_safe;
         if d > -0.75 {
             let n = rr_normal_fd(p, extent, row_r);
             let lip = 1.0 - smoothstep(0.0, 11.0 + 5.0 * row_speed, d);
