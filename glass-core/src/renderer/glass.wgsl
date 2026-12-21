@@ -1782,10 +1782,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Fade specular, bevel shadow, and ray deflection cleanly into the attached
     // display bezel so flat screen edges and fillet wing tips show no hard seam.
     let bezel_dist = eval_px.y + half_size.y;
-    let bezel_normal_fade = 1.0 - smoothstep(0.55, 0.94, max(-eval_grad.y, 0.0));
+    let flat_fade = smoothstep(1.5, 14.0, bezel_dist) * (1.0 - smoothstep(0.55, 0.94, max(-eval_grad.y, 0.0)));
+    let curved_fade = smoothstep(0.5, 4.0, bezel_dist) * (1.0 - smoothstep(0.84, 0.98, max(-eval_grad.y, 0.0)));
     let top_flush = select(
         1.0,
-        smoothstep(1.5, 14.0, bezel_dist) * bezel_normal_fade,
+        select(flat_fade, curved_fade, is_curved),
         is_attached,
     );
     
@@ -1798,14 +1799,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             return sample_overlay_linear(uv);
         }
         let shadow_radius = select(7.0, 12.0, style_mode >= 1.5);
-        if sdf < shadow_radius && top_flush > 0.5 {
+        if sdf < shadow_radius && top_flush > 0.01 {
             let light_vec_2d = normalize(vec2<f32>(-0.45, -0.65));
             let shadow_facing = max(dot(grad_2d, -light_vec_2d), 0.0);
             if shadow_facing > 0.02 {
                 let shadow_norm = clamp(sdf / shadow_radius, 0.0, 1.0);
                 let falloff = exp(-3.0 * shadow_norm) * (1.0 - smoothstep(0.5, 1.0, shadow_norm));
                 let shadow_strength = mix(0.12, 0.16, is_light);
-                let shadow_alpha = falloff * shadow_strength * pow(shadow_facing, 1.6);
+                let shadow_alpha = falloff * shadow_strength * pow(shadow_facing, 1.6) * top_flush;
                 if shadow_alpha > 0.002 {
                     return vec4<f32>(0.0, 0.0, 0.0, shadow_alpha);
                 }
@@ -1857,7 +1858,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         water_grad_bend = dir_pix * falloff * 0.38 + drift * wake * 0.46;
         water_disp_px = -to_pix * falloff * 0.38 - drift * wake * 12.0;
         water_edge_caustic = edge_band * falloff * 0.42;
-        water_glint = falloff * 0.16 * (0.35 + edge_band)
+        water_glint = falloff * 0.22 * edge_band
             + edge_band * wake * max(0.0, dot(grad_2d, drift));
     }
 
@@ -2028,7 +2029,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let busy = smoothstep(0.14, 0.42, frost_span.a);
             let detail = smoothstep(0.05, 0.30, length(sharp_col - frost));
             let adaptive = sheet * busy * body * 0.80;
-            let wake = max(row_mask * 0.24, water_hover_falloff * 0.18) * body * detail;
+            let wake = row_mask * 0.24 * body * detail;
             col = mix(sharp_col, frost, max(adaptive, wake));
         }
     } else if style_mode >= 0.5 {
