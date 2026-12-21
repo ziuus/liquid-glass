@@ -458,6 +458,88 @@ impl UIFont {
         }
     }
 
+    /// Render a Liquid Glass inner pill/button with directional top-left specular
+    /// meniscus highlight, subtle shadow return, and soft upper-face glass sheen.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_glass_pill(
+        buf: &mut [u8],
+        width: u32,
+        height: u32,
+        cx: f32,
+        cy: f32,
+        half_w: f32,
+        half_h: f32,
+        radius: f32,
+        fill: [u8; 4],
+        is_light: bool,
+        is_active: bool,
+    ) {
+        let r = radius.min(half_w).min(half_h).max(1.0);
+        let x_min = ((cx - half_w - 1.5).max(0.0)) as i32;
+        let x_max = ((cx + half_w + 1.5).min(width as f32 - 1.0)) as i32;
+        let y_min = ((cy - half_h - 1.5).max(0.0)) as i32;
+        let y_max = ((cy + half_h + 1.5).min(height as f32 - 1.0)) as i32;
+
+        for py in y_min..=y_max {
+            for px in x_min..=x_max {
+                let rel_x = px as f32 - cx;
+                let rel_y = py as f32 - cy;
+                let qx = rel_x.abs() - (half_w - r);
+                let qy = rel_y.abs() - (half_h - r);
+                let d = if qx > 0.0 && qy > 0.0 {
+                    (qx * qx + qy * qy).sqrt() - r
+                } else {
+                    qx.max(qy) - r
+                };
+                if d >= 1.0 {
+                    continue;
+                }
+                let cov = (1.0 - d).clamp(0.0, 1.0);
+                let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
+                if fill[3] > 0 {
+                    blend_premul_px(buf, idx, fill, cov);
+                }
+
+                // Outward normal for directional specular meniscus
+                let (nx, ny) = if qx > 0.0 && qy > 0.0 {
+                    let len = (qx * qx + qy * qy).sqrt().max(1e-4);
+                    ((qx / len) * rel_x.signum(), (qy / len) * rel_y.signum())
+                } else if qx > qy {
+                    (rel_x.signum(), 0.0)
+                } else {
+                    (0.0, rel_y.signum())
+                };
+
+                let depth = (-d).max(0.0);
+                let rim = (1.0 - (depth / 1.7).min(1.0)).powf(1.45);
+                let lit = (nx * -0.52 + ny * -0.85).max(0.0);
+                let shd = (nx * 0.52 + ny * 0.85).max(0.0);
+
+                // Top-left crystalline specular crest + subtle opposite-side meniscus
+                let spec_peak = if is_active { 175.0 } else { 125.0 };
+                let spec_a = (rim * spec_peak * (0.22 + 0.78 * lit)) + (rim * 42.0 * shd * shd);
+                if spec_a > 1.0 {
+                    blend_premul_px(buf, idx, [255, 255, 255, spec_a.min(255.0) as u8], cov);
+                }
+
+                // Subtle dark return on bright wallpapers so glass edge separates cleanly
+                if is_light && shd > 0.05 && rim > 0.05 {
+                    let ret_a = (rim * 38.0 * shd).min(255.0) as u8;
+                    if ret_a > 0 {
+                        blend_premul_px(buf, idx, [0, 0, 0, ret_a], cov);
+                    }
+                }
+
+                // Soft upper-face optical sheen
+                let top_t = ((rel_y + half_h) / (half_h * 1.1).max(1.0)).clamp(0.0, 1.0);
+                let sheen = (1.0 - top_t).powf(2.2) * if is_active { 24.0 } else { 14.0 };
+                if sheen > 1.0 && depth > 0.6 {
+                    blend_premul_px(buf, idx, [255, 255, 255, sheen as u8], cov);
+                }
+            }
+        }
+    }
+
     /// Draw an anti-aliased rounded rectangle border stroke
     #[allow(clippy::too_many_arguments)]
     pub fn draw_rounded_rect_stroke(
