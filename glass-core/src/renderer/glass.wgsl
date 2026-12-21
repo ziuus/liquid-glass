@@ -234,15 +234,21 @@ fn droplet_height(p: vec2<f32>, b: vec2<f32>, r: f32, z_radius: f32, cur_px: vec
 }
 
 // ── Apple VisionOS / macOS 32-tap Multi-Scale Golden-Angle Diffusion Blur ──
-fn sample_frost_blur(uv: vec2<f32>, radius: f32) -> vec3<f32> {
+// Returns (blurred_rgb, local_luma_span) in a single 32-tap pass.
+fn sample_frost_with_span(uv: vec2<f32>, radius: f32) -> vec4<f32> {
+    let center_rgb = textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb;
     if radius <= 0.5 {
-        return textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb;
+        return vec4<f32>(center_rgb, 0.0);
     }
     let rad_uv = radius / params.surface_size;
     let golden_angle = 2.39996323;
+    let luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let center_luma = dot(center_rgb, luma_w);
 
-    var col = textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb * 0.06;
+    var col = center_rgb * 0.06;
     var total_w = 0.06;
+    var min_luma = center_luma;
+    var max_luma = center_luma;
 
     for (var i = 0.0; i < 32.0; i += 1.0) {
         let t = (i + 0.5) / 32.0;
@@ -258,12 +264,19 @@ fn sample_frost_blur(uv: vec2<f32>, radius: f32) -> vec3<f32> {
             vec2<f32>(0.999),
         );
         let s = textureSampleLevel(background_texture, background_sampler, sample_uv, 0.0).rgb;
+        let s_luma = dot(s, luma_w);
+        min_luma = min(min_luma, s_luma);
+        max_luma = max(max_luma, s_luma);
         let w = exp(-r * r * 2.2);
         col += s * w;
         total_w += w;
     }
 
-    return col / total_w;
+    return vec4<f32>(col / total_w, max_luma - min_luma);
+}
+
+fn sample_frost_blur(uv: vec2<f32>, radius: f32) -> vec3<f32> {
+    return sample_frost_with_span(uv, radius).rgb;
 }
 
 // ── Struct for Clean Minimalist Element Appearance ──
@@ -1970,7 +1983,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // Text-heavy sheets need a quieter backdrop than the icon dock.
-    let sheet = select(smoothstep(15.0, 60.0, min(half_size.x, half_size.y)), 0.0, is_bottom_dock);
+    let sheet = select(smoothstep(18.0, 48.0, min(half_size.x, half_size.y)), 0.0, is_bottom_dock);
     var col: vec3<f32>;
 
     if style_mode >= 1.5 {
@@ -1981,19 +1994,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let frosted_txt = sample_frost_blur(uv + off_uv, radius * mix(0.25, 1.0, body));
             col = mix(sharp_col, frosted_txt, mix(0.26, 0.74, body) - water_hover_falloff * 0.20);
         } else {
-            // Resolve the bent image at the lip before diffusing the interior.
-            // Zero selects automatic diffusion, scaled down for compact controls.
-            // Liquid glass transmits the wallpaper. Keep diffusion local to
-            // the softened ray field instead of fogging the whole pane.
-            let auto_radius = min(mix(0.35, 0.45, sheet), panel_limit);
-            let radius = select(auto_radius, min(params.blur_radius * 0.04, 2.0), params.blur_radius > 0.0);
+            // Variance-adaptive optical blur on text panels only (Dock stays 0 px).
+            // Calm/uniform wallpapers stay sharp; high-contrast twigs/leaves average out
+            // into pure local color with zero tint or veil.
             let body = smoothstep(0.0, 0.85, t);
-            let clarity = max(row_mask * 0.70, water_hover_falloff * 0.72);
-            let frost = sample_frost_blur(uv + off_uv, radius * mix(0.09, 1.0, body));
-            let detail = smoothstep(0.06, 0.36, length(sharp_col - frost));
-            // The base pane stays optically clear. Softness is confined to
-            // selection and pointer wakes, where it follows the moving lens.
-            col = mix(sharp_col, frost, max(row_mask * 0.24, water_hover_falloff * 0.18) * body * detail);
+            let frost_r = min(13.0, max(panel_limit, 4.0));
+            let frost_span = sample_frost_with_span(uv + off_uv, frost_r * mix(0.15, 1.0, body));
+            let frost = frost_span.rgb;
+            let busy = smoothstep(0.10, 0.36, frost_span.a);
+            let detail = smoothstep(0.04, 0.28, length(sharp_col - frost));
+            let adaptive = sheet * busy * body * 0.92;
+            let wake = max(row_mask * 0.24, water_hover_falloff * 0.18) * body * detail;
+            col = mix(sharp_col, frost, max(adaptive, wake));
         }
     } else if style_mode >= 0.5 {
         // ── 1.0: LUXURIOUS TRUE-COLOR FROSTED GLASSMORPHISM ──
