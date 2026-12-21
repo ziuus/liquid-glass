@@ -500,7 +500,7 @@ impl UIFont {
                     blend_premul_px(buf, idx, fill, cov);
                 }
 
-                // Outward normal for directional specular meniscus
+                // Outward normal for directional specular meniscus (WWDC25 dual-lobe rim)
                 let (nx, ny) = if qx > 0.0 && qy > 0.0 {
                     let len = (qx * qx + qy * qy).sqrt().max(1e-4);
                     ((qx / len) * rel_x.signum(), (qy / len) * rel_y.signum())
@@ -511,28 +511,36 @@ impl UIFont {
                 };
 
                 let depth = (-d).max(0.0);
-                let rim = (1.0 - (depth / 1.7).min(1.0)).powf(1.45);
+                // Crisp 1.1px outer specular lip + subtle 3.5px inner caustic glow when active
+                let rim = (1.0 - (depth / 1.25).min(1.0)).powf(1.65);
                 let lit = (nx * -0.52 + ny * -0.85).max(0.0);
                 let shd = (nx * 0.52 + ny * 0.85).max(0.0);
 
-                // Top-left crystalline specular crest + subtle opposite-side meniscus
-                let spec_peak = if is_active { 175.0 } else { 125.0 };
-                let spec_a = (rim * spec_peak * (0.22 + 0.78 * lit)) + (rim * 42.0 * shd * shd);
+                let spec_peak = if is_active { 195.0 } else { 135.0 };
+                let spec_a = (rim * spec_peak * (0.20 + 0.80 * lit)) + (rim * 68.0 * shd * shd);
                 if spec_a > 1.0 {
                     blend_premul_px(buf, idx, [255, 255, 255, spec_a.min(255.0) as u8], cov);
                 }
 
                 // Subtle dark return on bright wallpapers so glass edge separates cleanly
                 if is_light && shd > 0.05 && rim > 0.05 {
-                    let ret_a = (rim * 38.0 * shd).min(255.0) as u8;
+                    let ret_a = (rim * 34.0 * shd).min(255.0) as u8;
                     if ret_a > 0 {
                         blend_premul_px(buf, idx, [0, 0, 0, ret_a], cov);
                     }
                 }
 
-                // Soft upper-face optical sheen
-                let top_t = ((rel_y + half_h) / (half_h * 1.1).max(1.0)).clamp(0.0, 1.0);
-                let sheen = (1.0 - top_t).powf(2.2) * if is_active { 24.0 } else { 14.0 };
+                // Inner caustic bloom along the curved lip (WWDC25 glowing glass feel)
+                if is_active && depth > 0.5 && depth < 4.5 {
+                    let caustic = (1.0 - ((depth - 0.5) / 4.0)).powf(1.8) * 32.0;
+                    if caustic > 1.0 {
+                        blend_premul_px(buf, idx, [255, 255, 255, caustic as u8], cov);
+                    }
+                }
+
+                // Delicate top-edge specular sheen
+                let top_t = ((rel_y + half_h) / (half_h * 0.9).max(1.0)).clamp(0.0, 1.0);
+                let sheen = (1.0 - top_t).powf(2.4) * if is_active { 18.0 } else { 10.0 };
                 if sheen > 1.0 && depth > 0.6 {
                     blend_premul_px(buf, idx, [255, 255, 255, sheen as u8], cov);
                 }
