@@ -2096,7 +2096,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // under dark ink. Leave midtones and hue visible through the lens.
         let weight = interior * mix(0.62, 1.0, sheet);
         let dark = col / (1.0 + luma * 1.35 * weight) + vec3<f32>(0.004);
-        let lift = weight * (0.025 + 0.055 * (1.0 - smoothstep(0.0, 0.32, luma)));
+        let lift = weight * (0.075 + 0.22 * (1.0 - smoothstep(0.0, 0.45, luma)));
         let light = mix(col, vec3<f32>(1.0), lift);
         let body_color = mix(dark, light, effective_light);
         let row_tint = mix(vec3<f32>(1.0), vec3<f32>(0.24, 0.35, 0.48), pale * effective_light);
