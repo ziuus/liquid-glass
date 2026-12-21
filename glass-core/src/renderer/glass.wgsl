@@ -113,10 +113,21 @@ fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> VertexOutput {
     return out;
 }
 
-// ── Rounded-rect Signed Distance Field ──
+// ── Apple G2-Continuous Squircle Rounded-Rect Signed Distance Field ──
+// Smoothly transitions from a pure L2 circle on full capsules (r ≈ min(b))
+// to a continuous-curvature superellipse corner on rounded cards/panels.
 fn rr_sdf(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
-    let q = abs(p) - b + vec2<f32>(r);
-    return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0))) - r;
+    let min_b = max(min(b.x, b.y), 1.0);
+    let cr = clamp(r, 0.0, min_b);
+    let cap_blend = smoothstep(0.68, 0.96, cr / min_b);
+    let q = abs(p) - b + vec2<f32>(cr);
+    let q_pos = max(q, vec2<f32>(0.0));
+    let l2 = length(q_pos);
+    // Superellipse corner norm (n = 3.2) removes curvature hinge at tangents
+    let n = 3.2;
+    let qn = pow(pow(q_pos.x, n) + pow(q_pos.y, n) + 1e-6, 1.0 / n);
+    let corner = mix(qn, l2, cap_blend);
+    return min(max(q.x, q.y), 0.0) + corner - cr;
 }
 
 fn rr_sdf_docked(p: vec2<f32>, b: vec2<f32>, r_top: f32, r_bottom: f32) -> f32 {
@@ -2000,8 +2011,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // ════════════════════════════════════════════
     // Real liquid glass has ZERO drawn border lines. The perimeter is defined 100%
     // by Snell refraction bending background rays, plus a directional specular glint
-    // ONLY where the curved 3D surface catches the top-left key light.
-    let light_vec_2d = normalize(vec2<f32>(-0.45, -0.65)); // Top-left key light
+    // that rolls smoothly around the curved squircle edge as the pointer moves.
+    let base_light_2d = normalize(vec2<f32>(-0.45, -0.65)); // Top-left key light
+    var light_vec_2d = base_light_2d;
+    if ptr_active {
+        let ptr_px = params.pointer_pos * params.surface_size;
+        let to_ptr = ptr_px - uv * params.surface_size;
+        let ptr_dir = to_ptr / sqrt(max(dot(to_ptr, to_ptr), 1.0));
+        let vel_px = params.pointer_vel * params.surface_size;
+        let vel_len = length(vel_px);
+        let vel_bias = select(vec2<f32>(0.0), (vel_px / max(vel_len, 1.0)) * min(vel_len / 28.0, 0.45), vel_len > 0.1);
+        let target_light = normalize(ptr_dir + vel_bias + vec2<f32>(1e-5));
+        light_vec_2d = normalize(mix(base_light_2d, target_light, clamp(0.32 + water_hover_falloff * 0.42, 0.0, 0.72)));
+    }
     let shadow_vec_2d = -light_vec_2d;
     let light_facing = max(dot(eff_grad, light_vec_2d), 0.0);
     let shadow_facing = max(dot(eff_grad, shadow_vec_2d), 0.0);

@@ -153,25 +153,25 @@ impl Spring {
 
         self.time += delta_time;
 
-        let displacement = self.value - self.target;
-
-        // Spring-damper equation
-        // F = -kx - cv
-        // where k is stiffness, c is damping coefficient, x is displacement, v is velocity
-
-        let spring_force = -self.params.stiffness * displacement;
+        // Substep semi-implicit Euler at <= 1/240s so stiff springs stay
+        // silky and framerate-independent without energy jitter.
+        let max_sub_dt = 1.0 / 240.0;
+        let steps = (delta_time / max_sub_dt).ceil().clamp(1.0, 8.0) as usize;
+        let sub_dt = delta_time / steps as f32;
         let c = if self.params.damping < 5.0 {
             2.0 * self.params.damping * (self.params.stiffness * self.params.mass).sqrt()
         } else {
             self.params.damping
         };
-        let damping_force = -c * self.velocity;
+        let inv_mass = 1.0 / self.params.mass.max(0.01);
 
-        let acceleration = (spring_force + damping_force) / self.params.mass;
-
-        // Semi-implicit Euler integration (more stable than explicit Euler)
-        self.velocity += acceleration * delta_time;
-        self.value += self.velocity * delta_time;
+        for _ in 0..steps {
+            let displacement = self.value - self.target;
+            let acceleration =
+                (-self.params.stiffness * displacement - c * self.velocity) * inv_mass;
+            self.velocity += acceleration * sub_dt;
+            self.value += self.velocity * sub_dt;
+        }
     }
 
     /// Check if spring is at rest
