@@ -516,8 +516,8 @@ impl UIFont {
                 let lit = (nx * -0.52 + ny * -0.85).max(0.0);
                 let shd = (nx * 0.52 + ny * 0.85).max(0.0);
 
-                let spec_peak = if is_active { 195.0 } else { 135.0 };
-                let spec_a = (rim * spec_peak * (0.20 + 0.80 * lit)) + (rim * 68.0 * shd * shd);
+                let spec_peak = if is_active { 125.0 } else { 88.0 };
+                let spec_a = (rim * spec_peak * (0.18 + 0.82 * lit)) + (rim * 28.0 * shd * shd);
                 if spec_a > 1.0 {
                     blend_premul_px(buf, idx, [255, 255, 255, spec_a.min(255.0) as u8], cov);
                 }
