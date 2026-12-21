@@ -1701,6 +1701,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var sdf: f32;
     var grad_2d: vec2<f32>;
+    var eval_grad = vec2<f32>(0.0, 1.0);
 
     var glyph_coverage = 0.0;
     if params.padding == 40.25 {
@@ -1738,20 +1739,29 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         grad_2d = eval_liquid_text_normal(local_px, params.tint);
     } else if is_curved {
         sdf = rr_sdf_notched(eval_px, half_size, r_bottom, r_fillet);
-        let g = rr_normal_fd_notched(eval_px, half_size, r_bottom, r_fillet);
-        grad_2d = select(g, vec2<f32>(g.x, -g.y), is_bottom_dock && is_attached);
+        eval_grad = rr_normal_fd_notched(eval_px, half_size, r_bottom, r_fillet);
+        grad_2d = select(eval_grad, vec2<f32>(eval_grad.x, -eval_grad.y), is_bottom_dock && is_attached);
     } else if is_attached {
         sdf = rr_sdf_docked(eval_px, half_size, 0.0, r_bottom);
-        let g = rr_normal_fd_docked(eval_px, half_size, 0.0, r_bottom);
-        grad_2d = select(g, vec2<f32>(g.x, -g.y), is_bottom_dock && is_attached);
+        eval_grad = rr_normal_fd_docked(eval_px, half_size, 0.0, r_bottom);
+        grad_2d = select(eval_grad, vec2<f32>(eval_grad.x, -eval_grad.y), is_bottom_dock && is_attached);
     } else {
         sdf = rr_sdf(local_px, half_size, r);
         grad_2d = rr_normal(local_px, half_size, r);
+        eval_grad = grad_2d;
     }
 
     let style_mode = params._pad.x; // 0.0 = Obsidian (Clean), 1.0 = Glassmorphism (Frosted), 2.0 = Liquid Glass
     let is_light = params.is_light;
-    let top_flush = select(1.0, smoothstep(-half_size.y, -half_size.y + 4.0, eval_px.y), is_attached);
+    // Fade specular, bevel shadow, and ray deflection cleanly into the attached
+    // display bezel so flat screen edges and fillet wing tips show no hard seam.
+    let bezel_dist = eval_px.y + half_size.y;
+    let bezel_normal_fade = 1.0 - smoothstep(0.55, 0.94, max(-eval_grad.y, 0.0));
+    let top_flush = select(
+        1.0,
+        smoothstep(1.5, 14.0, bezel_dist) * bezel_normal_fade,
+        is_attached,
+    );
     
     // ════════════════════════════════════════════
     // 1b. PHYSICAL 3D DIRECTIONAL AMBIENT CONTACT SHADOW
@@ -2046,15 +2056,17 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // from both pale and dark backdrops without outlining the entire panel.
         let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
         let bright = smoothstep(0.08, 0.82, luma);
-        // Two opposing reflections roll across the curved edge as the pointer moves.
-        let reflection = glint_power + 0.82 * pow(shadow_facing, 3.0);
-        let crest = 1.0 - smoothstep(0.25, 1.9, depth);
-        let inset = smoothstep(0.4, 1.8, depth) * (1.0 - smoothstep(1.8, 5.0, depth));
+        // Keep the specular lip slightly inside the AA edge so dark backgrounds
+        // never pick up a sharp wireframe halo or pinched end caps.
+        let lip_entry = smoothstep(0.0, 0.85, depth);
+        let reflection = 0.80 * glint_power + 0.44 * pow(shadow_facing, 2.8);
+        let crest = lip_entry * (1.0 - smoothstep(0.85, 2.5, depth)) * 0.72;
+        let inset = smoothstep(0.6, 2.2, depth) * (1.0 - smoothstep(2.2, 6.0, depth));
         // Pale, low-detail surfaces need a dark return beside the glint.
         let pale = smoothstep(0.60, 0.92, luma);
-        let shade = inset * (0.018 + 0.075 * shadow_facing + 0.065 * pale) * top_flush;
-        let shoulder = (1.0 - smoothstep(0.0, 5.5, depth)) * 0.19;
-        let shine = (crest + shoulder) * reflection * params.specular_strength * mix(0.72, 1.05, bright);
+        let shade = inset * (0.012 + 0.052 * shadow_facing + 0.055 * pale) * top_flush;
+        let shoulder = lip_entry * (1.0 - smoothstep(0.5, 7.5, depth)) * 0.12;
+        let shine = (crest + shoulder) * reflection * params.specular_strength * mix(0.62, 0.96, bright);
         let highlight = (shine + water_edge_caustic * 0.24 + water_glint * 0.3) * top_flush;
         // Preserve wallpaper hue while limiting luminance behind foreground ink.
         let interior = smoothstep(0.0, 4.5, depth);
