@@ -1987,7 +1987,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var col: vec3<f32>;
 
     if style_mode >= 1.5 {
-        if is_liquid_text {
+        if params.refraction_strength <= 0.0 && params.specular_strength <= 0.0 {
+            // Power-save fast path: 1-tap clear transmission, zero blur/dispersion overhead.
+            col = textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb;
+        } else if is_liquid_text {
             // Retain colour across the stroke while filtering texture behind it.
             let body = smoothstep(0.0, 5.0, depth);
             let radius = clamp(params.blur_radius * 0.48, 3.0, 12.0);

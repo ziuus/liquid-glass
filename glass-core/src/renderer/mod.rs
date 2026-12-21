@@ -581,7 +581,7 @@ impl GlassRenderer {
                 ],
                 is_light: params.tint[3].max(0.0),
                 padding: glass.element_type,
-                _pad: [if ps { 0.0 } else { glass.style_mode }, 0.0],
+                _pad: [glass.style_mode, 0.0],
                 contrast_mode: glass.contrast_mode,
                 rim_boost: if glass.rim_boost != 0.0 {
                     glass.rim_boost
