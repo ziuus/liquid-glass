@@ -238,22 +238,17 @@ fn droplet_height(p: vec2<f32>, b: vec2<f32>, r: f32, z_radius: f32, cur_px: vec
     return h_bevel;
 }
 
-// ── Apple VisionOS / macOS 32-tap Multi-Scale Golden-Angle Diffusion Blur ──
-// Returns (blurred_rgb, local_luma_span) in a single 32-tap pass.
-fn sample_frost_with_span(uv: vec2<f32>, radius: f32) -> vec4<f32> {
+// ── Apple VisionOS / macOS 16-tap Golden-Angle Optical Diffusion Blur ──
+fn sample_frost_blur(uv: vec2<f32>, radius: f32) -> vec3<f32> {
     let center_rgb = textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb;
     if radius <= 0.5 {
-        return vec4<f32>(center_rgb, 0.0);
+        return center_rgb;
     }
     let rad_uv = radius / params.surface_size;
     let golden_angle = 2.39996323;
-    let luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
-    let center_luma = dot(center_rgb, luma_w);
 
     var col = center_rgb * 0.06;
     var total_w = 0.06;
-    var min_luma = center_luma;
-    var max_luma = center_luma;
 
     for (var i = 0.0; i < 16.0; i += 1.0) {
         let t = (i + 0.5) / 16.0;
@@ -269,19 +264,12 @@ fn sample_frost_with_span(uv: vec2<f32>, radius: f32) -> vec4<f32> {
             vec2<f32>(0.999),
         );
         let s = textureSampleLevel(background_texture, background_sampler, sample_uv, 0.0).rgb;
-        let s_luma = dot(s, luma_w);
-        min_luma = min(min_luma, s_luma);
-        max_luma = max(max_luma, s_luma);
         let w = exp(-r * r * 2.2);
         col += s * w;
         total_w += w;
     }
 
-    return vec4<f32>(col / total_w, max_luma - min_luma);
-}
-
-fn sample_frost_blur(uv: vec2<f32>, radius: f32) -> vec3<f32> {
-    return sample_frost_with_span(uv, radius).rgb;
+    return col / total_w;
 }
 
 // ── Struct for Clean Minimalist Element Appearance ──
@@ -2043,16 +2031,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let radius = clamp(params.blur_radius * 0.48, 3.0, 12.0);
             let frosted_txt = sample_frost_blur(uv + off_uv, radius * mix(0.25, 1.0, body));
             col = mix(sharp_col, frosted_txt, mix(0.26, 0.74, body) - water_hover_falloff * 0.20);
-        } else if sheet <= 0.35 && row_mask <= 0.001 {
-            // Dock & compact pills stay razor-sharp with zero frost taps.
-            col = sharp_col;
         } else {
-            // Smooth, continuous Apple Liquid Glass optical frost on text-bearing sheets;
+            // Consistent high-quality Apple Liquid Glass optical frost on text-bearing sheets;
             // the outer refractive bevel rim stays razor-sharp while the interior softly
-            // diffuses background noise without any color veil or blotchy patches.
+            // diffuses background noise without switching clarity mid-animation.
             let body = smoothstep(0.0, 0.85, t);
             let frost_r = min(8.0, max(panel_limit, 4.0));
-            let frost = sample_frost_blur(uv + off_uv, frost_r * mix(0.20, 1.0, body));
+            let frost = sample_frost_blur(uv + off_uv, frost_r);
             let frost_mix = clamp(sheet * body * 0.62 + row_mask * 0.18 * body, 0.0, 0.72);
             col = mix(sharp_col, frost, frost_mix);
         }
