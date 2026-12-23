@@ -2040,7 +2040,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let radius = clamp(params.blur_radius * 0.48, 3.0, 12.0);
             let frosted_txt = sample_frost_blur(uv + off_uv, radius * mix(0.25, 1.0, body));
             col = mix(sharp_col, frosted_txt, mix(0.26, 0.74, body) - water_hover_falloff * 0.20);
-        } else if sheet <= 0.001 && row_mask <= 0.001 {
+        } else if sheet <= 0.35 && row_mask <= 0.001 {
             // Dock & compact pills stay razor-sharp with zero frost taps.
             col = sharp_col;
         } else {
