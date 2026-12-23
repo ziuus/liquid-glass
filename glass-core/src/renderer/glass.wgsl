@@ -2159,7 +2159,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let corner = clamp(2.0 * abs(eff_grad.x * eff_grad.y), 0.0, 1.0);
         let inner_band = vec3<f32>(1.0) - smoothstep(vec3<f32>(0.0), vec3<f32>(1.1),
             abs(vec3<f32>(depth) - vec3<f32>(2.7, 3.2, 3.7)));
-        let secondary = inner_band * pow(shadow_facing, 2.0) * (0.07 + 0.20 * corner)
+        let secondary = inner_band * pow(shadow_facing, 2.0) * (0.14 * corner)
             * params.specular_strength;
         let highlight = (shine + secondary
             + vec3<f32>(water_edge_caustic * 0.24 + water_glint * 0.3)) * top_flush;

@@ -918,9 +918,9 @@ impl WallpaperManager {
         if count > 0 {
             let mean = total_lum / count as f64;
             if current_state {
-                mean > 0.18
+                mean > 0.40
             } else {
-                mean > 0.22
+                mean > 0.45
             }
         } else {
             current_state
