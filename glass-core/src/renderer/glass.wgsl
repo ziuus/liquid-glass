@@ -252,8 +252,8 @@ fn sample_frost_with_span(uv: vec2<f32>, radius: f32) -> vec4<f32> {
     var min_luma = center_luma;
     var max_luma = center_luma;
 
-    for (var i = 0.0; i < 16.0; i += 1.0) {
-        let t = (i + 0.5) / 16.0;
+    for (var i = 0.0; i < 12.0; i += 1.0) {
+        let t = (i + 0.5) / 12.0;
         let r = sqrt(t);
         let theta = i * golden_angle;
         let offset = vec2<f32>(r * cos(theta), r * sin(theta)) * rad_uv;
