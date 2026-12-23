@@ -2238,6 +2238,40 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let app = render_element_appearance(local_px, half_size, params.padding, params.tint.y, params.time, params.tint, effective_light);
+    // Compositor backdrop: draw only tint, rim light and UI. Refraction of the
+    // windows behind is the compositor's job. Clock numerals and ripples keep their own path.
+    let is_ripple = params.padding >= 28.6 && params.padding <= 29.5;
+    if params._pad2 > 0.5 && style_mode >= 0.5 && !is_liquid_text && !is_ripple {
+        // Body alpha stays above the plugin's mask threshold (0.08); shadows stay below it.
+        let body_a = mix(0.12, 0.20, effective_light);
+        var c = vec3<f32>(effective_light) * body_a;
+        var a = body_a;
+        let rim = smoothstep(1.4, 0.0, depth) * (0.10 + 0.45 * glint_power + 0.20 * pow(shadow_facing, 3.0))
+            * top_flush;
+        c = vec3<f32>(rim) + c * (1.0 - rim);
+        a = rim + a * (1.0 - rim);
+
+        let ink = 1.0 - effective_light;
+        let fill_a = app.fill_mask * 0.08;
+        c = vec3<f32>(ink) * fill_a + c * (1.0 - fill_a);
+        a = fill_a + a * (1.0 - fill_a);
+        let pill_a = app.pill_mask * 0.88;
+        c = vec3<f32>(0.96, 0.97, 1.0) * pill_a + c * (1.0 - pill_a);
+        a = pill_a + a * (1.0 - pill_a);
+        c = app.glyph_color * app.glyph_mask + c * (1.0 - app.glyph_mask);
+        a = app.glyph_mask + a * (1.0 - app.glyph_mask);
+
+        let ov = sample_overlay_linear(uv);
+        c = ov.rgb + c * (1.0 - ov.a);
+        a = ov.a + a * (1.0 - ov.a);
+
+        var fade = 1.0 - smoothstep(-1.0, 0.0, sdf);
+        if params.padding >= 24.9 && params.padding <= 28.5 {
+            fade *= clamp(params.tint.z, 0.0, 1.0);
+        }
+        return vec4<f32>(c * fade, a * fade);
+    }
+
     let side_bevel_flare = 0.0;
     let side_rim_flare = 0.0;
 

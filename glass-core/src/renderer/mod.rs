@@ -34,6 +34,18 @@ struct GlassUniforms {
     _pad2: f32,
 }
 
+static COMPOSITOR_BACKDROP: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Leave panels see-through so the compositor can refract whatever is behind them.
+pub fn set_compositor_backdrop(enabled: bool) {
+    COMPOSITOR_BACKDROP.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn compositor_backdrop() -> bool {
+    COMPOSITOR_BACKDROP.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 // Keep the shader's velocity in normalized units per nominal 60 Hz frame.
 // A time constant gives the same response on high refresh and idle desktops.
 fn filtered_velocity(previous: f32, delta: f32, dt: f32) -> f32 {
@@ -602,7 +614,7 @@ impl GlassRenderer {
                 } else {
                     0.0
                 },
-                _pad2: 0.0,
+                _pad2: if compositor_backdrop() { 1.0 } else { 0.0 },
             };
 
             let bytes = bytemuck::bytes_of(&uniforms);
