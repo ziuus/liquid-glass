@@ -166,49 +166,60 @@ pub fn draw_vector_icon(
     const SUB: [f32; 4] = [0.125, 0.375, 0.625, 0.875];
     let inv16 = 1.0 / 16.0;
 
+    let eval_sdf = |x: f32, y: f32| -> f32 {
+        let mut min_d = f32::MAX;
+        for s in segs {
+            let d = dist_seg(x, y, s) - half_sw;
+            if d < min_d {
+                min_d = d;
+            }
+        }
+        for &(ccx, ccy, cr) in circles {
+            let d = (((x - ccx).powi(2) + (y - ccy).powi(2)).sqrt() - cr).abs() - half_sw;
+            if d < min_d {
+                min_d = d;
+            }
+        }
+        for &(rcx, rcy, hw, hh, r) in rrects {
+            let d = dist_rrect_stroke(x, y, rcx, rcy, hw, hh, r) - half_sw;
+            if d < min_d {
+                min_d = d;
+            }
+        }
+        for &(fcx, fcy, fr) in fill_circles {
+            let d = ((x - fcx).powi(2) + (y - fcy).powi(2)).sqrt() - fr;
+            if d < min_d {
+                min_d = d;
+            }
+        }
+        min_d
+    };
+
     for py in y_min..=y_max {
         for px in x_min..=x_max {
-            let mut hits = 0.0f32;
-            for &sy in &SUB {
-                let y = py as f32 + sy;
-                for &sx in &SUB {
-                    let x = px as f32 + sx;
-                    let mut min_d = f32::MAX;
-                    for s in segs {
-                        let d = dist_seg(x, y, s) - half_sw;
-                        if d < min_d {
-                            min_d = d;
+            let cd = eval_sdf(px as f32 + 0.5, py as f32 + 0.5);
+            if cd > 0.72 {
+                continue;
+            }
+            let cov = if cd < -0.72 {
+                1.0
+            } else {
+                let mut hits = 0.0f32;
+                for &sy in &SUB {
+                    let y = py as f32 + sy;
+                    for &sx in &SUB {
+                        if eval_sdf(px as f32 + sx, y) <= 0.0 {
+                            hits += 1.0;
                         }
-                    }
-                    for &(ccx, ccy, cr) in circles {
-                        let d =
-                            (((x - ccx).powi(2) + (y - ccy).powi(2)).sqrt() - cr).abs() - half_sw;
-                        if d < min_d {
-                            min_d = d;
-                        }
-                    }
-                    for &(rcx, rcy, hw, hh, r) in rrects {
-                        let d = dist_rrect_stroke(x, y, rcx, rcy, hw, hh, r) - half_sw;
-                        if d < min_d {
-                            min_d = d;
-                        }
-                    }
-                    for &(fcx, fcy, fr) in fill_circles {
-                        let d = ((x - fcx).powi(2) + (y - fcy).powi(2)).sqrt() - fr;
-                        if d < min_d {
-                            min_d = d;
-                        }
-                    }
-                    if min_d <= 0.0 {
-                        hits += 1.0;
                     }
                 }
-            }
-            if hits > 0.0 {
-                let cov = hits * inv16;
-                let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-                super::blend_premul_px(buf, idx, color, cov);
-            }
+                if hits <= 0.0 {
+                    continue;
+                }
+                hits * inv16
+            };
+            let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
+            super::blend_premul_px(buf, idx, color, cov);
         }
     }
 }
