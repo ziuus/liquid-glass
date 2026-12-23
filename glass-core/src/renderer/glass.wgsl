@@ -1773,7 +1773,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         grad_2d = select(eval_grad, vec2<f32>(eval_grad.x, -eval_grad.y), is_bottom_dock && is_attached);
     } else {
         sdf = rr_sdf(local_px, half_size, r);
-        grad_2d = rr_normal(local_px, half_size, r);
+        // Take the normal from a rounder outline than the silhouette, so it turns
+        // smoothly through corners instead of creasing along the diagonals.
+        let normal_r = min(max(r, clamp(params.bevel, 10.0, 36.0) * 1.5), min(half_size.x, half_size.y));
+        grad_2d = rr_normal(local_px, half_size, normal_r);
         eval_grad = grad_2d;
     }
 
@@ -1866,10 +1869,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let eff_grad = normalize(grad_2d + water_grad_bend);
     let refract_dir = eff_grad;
 
-    // Steeper at the perimeter, with a flat tangent where the bevel meets
-    // the face. Taper before opposing normals meet in narrow glyph strokes.
-    let slope = 1.0 - t;
-    let edge_bend = slope * slope * (1.0 + 0.65 * t);
+    // Snell's law through a circular bezel. `u` is 1 at the lip and 0 on the flat face,
+    // so sin(incidence) = u and sin(refraction) = u / ior. The optical bevel is wider
+    // than the lighting bezel so the bend stays visible. Normalised by the bend at the
+    // lip for ior 1.5, so `thickness` remains the peak offset in px at that index.
+    let ior = max(select(1.5, params.ior, params.ior >= 1.0), 1.0);
+    let u = clamp(1.0 - depth / min(bezel * 2.2, panel_limit), 0.0, 0.999);
+    let snell_bend = asin(u) - asin(u / ior);
+    let edge_bend = tan(snell_bend) / tan(asin(0.999) - asin(0.999 / 1.5));
     let lens_profile = select(edge_bend,
         1.0 - smoothstep(0.0, CLOCK_STROKE_RADIUS, depth), is_liquid_text);
 
