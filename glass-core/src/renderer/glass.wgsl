@@ -1887,7 +1887,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if style_mode >= 1.5 {
         let dome_norm = local_px / half_size;
         let r_sq = clamp(dot(dome_norm, dome_norm), 0.0, 1.0);
-        let dome_curve = 0.012; // Keep the pane crisp; concentrate refraction at the meniscus.
+        // Deeper bezels read as thicker slabs and magnify slightly more.
+        let dome_curve = mix(0.010, 0.020, clamp((bezel - 10.0) / 26.0, 0.0, 1.0));
         let dome_weight = smoothstep(0.0, bezel * 1.4, depth);
         // Optical lens magnification: gentle ray deflection preserving wallpaper aesthetics
         dome_disp_px = -dome_norm * (1.0 - r_sq * 0.45) * (min(half_size.x, half_size.y) * dome_curve) * dome_weight;
@@ -2118,9 +2119,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let shine = (reflection * params.specular_strength + caustic) * effective_rim_boost;
         // Transmit the local hue. Reserve absorption for near-white regions
         // where the reflection alone would disappear into the wallpaper.
+        // Numerals need a solid body to stay readable on bright wallpapers.
         let pale = smoothstep(0.56, 0.92, luminance);
-        let absorption = pale * (0.25 + 0.12 * shoulder)
-            + daylight * shoulder * (0.05 + 0.15 * shadow_facing);
+        let absorption = pale * (0.34 + 0.14 * shoulder)
+            + daylight * shoulder * (0.08 + 0.18 * shadow_facing);
         let body = mix(col, max(col, ambient), 0.18) * (1.0 - absorption);
         // Pick up the local colour in the broad reflection. A neutral floor
         // bounds saturation and keeps the stroke visible over pure black.
@@ -2145,14 +2147,31 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let pale = smoothstep(0.60, 0.92, luma);
         let shade = inset * (0.012 + 0.052 * shadow_facing + 0.055 * pale) * top_flush;
         let shoulder = lip_entry * (1.0 - smoothstep(0.5, 7.5, depth)) * 0.12;
-        let shine = (crest + shoulder) * reflection * params.specular_strength * mix(0.62, 0.96, bright);
-        let highlight = (shine + water_edge_caustic * 0.24 + water_glint * 0.3) * top_flush;
-        // Pure liquid glass transmission: zero white veil, zero dark wash, zero tint overlay.
+        // Primary reflection: red reaches slightly deeper than blue, leaving a thin spectral edge.
+        let crest_rgb = vec3<f32>(
+            lip_entry * (1.0 - smoothstep(0.85, 2.75, depth)) * 0.56,
+            crest,
+            lip_entry * (1.0 - smoothstep(0.85, 2.25, depth)) * 0.56,
+        );
+        let shine = (crest_rgb + vec3<f32>(shoulder)) * (reflection * params.specular_strength * mix(0.62, 0.96, bright));
+        // Secondary (internal) reflection: an inner line opposite the key light,
+        // strongest around curved corners. An analytic approximation, not ray tracing.
+        let corner = clamp(2.0 * abs(eff_grad.x * eff_grad.y), 0.0, 1.0);
+        let inner_band = vec3<f32>(1.0) - smoothstep(vec3<f32>(0.0), vec3<f32>(1.1),
+            abs(vec3<f32>(depth) - vec3<f32>(2.7, 3.2, 3.7)));
+        let secondary = inner_band * pow(shadow_facing, 2.0) * (0.07 + 0.20 * corner)
+            * params.specular_strength;
+        let highlight = (shine + secondary
+            + vec3<f32>(water_edge_caustic * 0.24 + water_glint * 0.3)) * top_flush;
+        // Pure liquid glass transmission with Beer-Lambert optical thickness (zero white veil).
         // Selected launcher rows stay purely optical via Snell offset and rim glint.
-        let body_color = col;
+        let slab_h = sqrt(max(0.0, 1.0 - (1.0 - t) * (1.0 - t)));
+        let slab = clamp(bezel / 36.0, 0.0, 1.0) * (1.0 - 0.6 * effective_light);
+        let transmit = exp(-vec3<f32>(0.075, 0.045, 0.030) * slab_h * slab);
+        let body_color = col * transmit;
         let selected = body_color;
         base_surface = mix(selected * (1.0 - max(shade, row_inset)), vec3<f32>(1.0),
-            clamp((highlight + row_glint) * effective_rim_boost, 0.0, 1.0));
+            clamp((highlight + vec3<f32>(row_glint)) * effective_rim_boost, vec3<f32>(0.0), vec3<f32>(1.0)));
     } else if effective_light > 0.5 {
         // ── LIGHT / WHITE BACKDROP: CRYSTALLINE SPECULAR GLINT + SHADOW-SIDE OPTICAL GROUNDING ──
         if is_liquid_text {
@@ -2247,7 +2266,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Composite dynamic interactive UI vector overlay (premultiplied sRGB -> premultiplied linear)
     let overlay = sample_overlay_linear(uv);
+    // Seat icons and labels in the glass: a soft cast shadow below, a lit upper-left edge.
+    let seated = style_mode >= 1.5 && !is_liquid_text;
+    let ov_px = vec2<f32>(1.0) / params.surface_size;
+    var edge_sheen = 0.0;
+    if seated {
+        let cast_a = sample_overlay_linear(uv - vec2<f32>(0.0, 1.5) * ov_px).a;
+        fin *= 1.0 - 0.14 * max(cast_a - overlay.a, 0.0);
+        let lit_a = sample_overlay_linear(uv + light_vec_2d * ov_px).a;
+        edge_sheen = max(overlay.a - lit_a, 0.0) * 0.22;
+    }
     fin = fin * (1.0 - overlay.a) + overlay.rgb;
+    fin = mix(fin, vec3<f32>(1.0), edge_sheen);
 
     var fin_a = 1.0;
     if params.padding >= 24.9 && params.padding <= 28.5 {

@@ -204,6 +204,17 @@ impl UIFont {
         }
     }
 
+    /// Optical tracking in pixels: open up small labels, tighten large numerals.
+    fn tracking(px: f32) -> f32 {
+        if px < 14.0 {
+            0.25
+        } else if px > 28.0 {
+            -px * 0.012
+        } else {
+            0.0
+        }
+    }
+
     pub fn measure_text(&self, text: &str, size: f32, weight: FontWeight) -> f32 {
         let font = self.get_font(weight);
         let scale = PxScale::from(size * Self::global_scale());
@@ -211,7 +222,7 @@ impl UIFont {
         let mut width = 0.0;
         for ch in text.chars() {
             let glyph = scaled.scaled_glyph(ch);
-            width += scaled.h_advance(glyph.id);
+            width += scaled.h_advance(glyph.id) + Self::tracking(scale.y);
         }
         width
     }
@@ -346,7 +357,7 @@ impl UIFont {
 
         for ch in text.chars() {
             let glyph = scaled.scaled_glyph(ch);
-            let adv = scaled.h_advance(glyph.id);
+            let adv = scaled.h_advance(glyph.id) + Self::tracking(scale.y);
             let mut positioned = glyph;
             positioned.position = point(pen_x, baseline_y);
 
