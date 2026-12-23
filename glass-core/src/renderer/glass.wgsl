@@ -97,8 +97,11 @@ fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> VertexOutput {
         default: {}
     }
     
-    // Dilation padding in normalized coordinates to prevent edge clipping of anti-aliasing, specular rim, and fillet wings
-    let quad_pad = vec2<f32>(64.0, 48.0) / params.surface_size;
+    // Dilation padding in normalized coordinates: 64x48 for curved notch wings / liquid text,
+    // 16x16 for standard panels and tiles (covers 12px contact shadow without 2x overdraw).
+    let needs_wide_pad = params.deformation >= 1.5 || params.padding >= 39.5;
+    let pad_px = select(vec2<f32>(16.0, 16.0), vec2<f32>(64.0, 48.0), needs_wide_pad);
+    let quad_pad = pad_px / params.surface_size;
     var min_bounds = max(params.bounds.xy - quad_pad, vec2<f32>(0.0));
     var max_bounds = min(params.bounds.xy + params.bounds.zw + quad_pad, vec2<f32>(1.0));
     if params.padding >= 28.5 && params.padding <= 29.5 {
