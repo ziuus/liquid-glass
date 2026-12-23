@@ -2302,13 +2302,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let overlay = sample_overlay_linear(uv);
     // Seat icons and labels in the glass: a soft cast shadow below, a lit upper-left edge.
     let seated = style_mode >= 1.5 && !is_liquid_text;
-    let ov_px = vec2<f32>(1.0) / params.surface_size;
     var edge_sheen = 0.0;
     if seated {
-        let cast_a = sample_overlay_linear(uv - vec2<f32>(0.0, 1.5) * ov_px).a;
-        fin *= 1.0 - 0.14 * max(cast_a - overlay.a, 0.0);
-        let lit_a = sample_overlay_linear(uv + light_vec_2d * ov_px).a;
-        edge_sheen = max(overlay.a - lit_a, 0.0) * 0.22;
+        let ov_dims = vec2<i32>(textureDimensions(overlay_texture, 0));
+        let ov_at = vec2<i32>(uv * params.surface_size);
+        if overlay.a < 0.99 {
+            let cast_at = clamp(ov_at - vec2<i32>(0, 2), vec2<i32>(0), ov_dims - vec2<i32>(1));
+            let cast_a = textureLoad(overlay_texture, cast_at, 0).a;
+            fin *= 1.0 - 0.14 * max(cast_a - overlay.a, 0.0);
+        }
+        if overlay.a > 0.01 {
+            let lit_at = clamp(ov_at + vec2<i32>(vec2<f32>(round(light_vec_2d.x), round(light_vec_2d.y))), vec2<i32>(0), ov_dims - vec2<i32>(1));
+            let lit_a = textureLoad(overlay_texture, lit_at, 0).a;
+            edge_sheen = max(overlay.a - lit_a, 0.0) * 0.22;
+        }
     }
     fin = fin * (1.0 - overlay.a) + overlay.rgb;
     fin = mix(fin, vec3<f32>(1.0), edge_sheen);
