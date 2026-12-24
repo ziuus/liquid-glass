@@ -1724,32 +1724,97 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if params.padding == 40.25 {
         // UIFont::draw_lens_text stores inside distance in eighth-pixels.
         let at = vec2<i32>(uv * params.surface_size);
-        let field = textureLoad(overlay_texture, at, 0);
-        if field.a > 0.0 {
+        let base_field = textureLoad(overlay_texture, at, 0);
+        if base_field.a > 0.0 {
             // Standalone labels already carry premultiplied sRGB coverage.
             if params.premul_srgb > 0.5 {
-                return vec4<f32>(decode_srgb(field.rgb), field.a);
+                return vec4<f32>(decode_srgb(base_field.rgb), base_field.a);
             }
             return sample_overlay_linear(uv);
         }
-        if field.g == 0.0 {
+
+        // Sticky & expandy liquid hover on clock numerals: sample the 16px SDF field
+        // with a viscous magnetic pull toward the pointer and swell the stroke contour.
+        var sample_uv = uv;
+        var expand_px = 0.0;
+        var hover_active = false;
+        let ptr_on_clock = params.pointer_pos.x > -0.5 && params.pointer_pos.x < 1.5
+            && params.pointer_pos.y > -0.5 && params.pointer_pos.y < 1.5
+            && params._pad.x >= 1.5;
+        if ptr_on_clock {
+            let ptr_px = params.pointer_pos * params.surface_size;
+            let pix_px = uv * params.surface_size;
+            let to_pix = pix_px - ptr_px;
+            let r = sqrt(max(dot(to_pix, to_pix), 1e-6));
+            let dir_pix = to_pix / r;
+            let u_h = clamp(1.0 - r / 170.0, 0.0, 1.0);
+            let hover_swell = u_h * u_h * (3.0 - 2.0 * u_h);
+            let vel_px = params.pointer_vel * params.surface_size;
+            let drift = vel_px / sqrt(324.0 + dot(vel_px, vel_px));
+            let trail = to_pix + drift * 36.0;
+            let wake = 1.0 - smoothstep(0.0, 130.0, length(trail));
+            if hover_swell > 0.001 || wake > 0.001 {
+                hover_active = true;
+                let pull = hover_swell * 3.8 * (1.0 - exp(-r / 28.0));
+                let sticky_px = -dir_pix * pull + drift * (wake * 5.5);
+                let edge = vec2<f32>(0.001);
+                sample_uv = clamp(uv - sticky_px / params.surface_size, edge, 1.0 - edge);
+                expand_px = hover_swell * 3.4 + wake * 1.4;
+            }
+        }
+
+        let field = select(
+            base_field,
+            textureSampleLevel(overlay_texture, background_sampler, sample_uv, 0.0),
+            hover_active,
+        );
+        if field.a > 0.0 {
+            return vec4<f32>(0.0);
+        }
+
+        let raw_sdf = (128.0 - field.r * 255.0) / 8.0;
+        let shifted_sdf = raw_sdf - expand_px;
+        if field.r == 0.0 || shifted_sdf >= 0.5 {
             // The transparent padding stores up to 16 px of exterior distance.
             // Offset the penumbra towards the lower right, away from the key.
             if params._pad.x < 1.5 || field.r == 0.0 {
                 return vec4<f32>(0.0);
             }
-            let caster = textureLoad(overlay_texture, at - vec2<i32>(1, 3), 0);
-            let distance = (128.0 - caster.r * 255.0) / 8.0;
+            let caster_uv = clamp(
+                sample_uv - vec2<f32>(1.0, 3.0) / params.surface_size,
+                vec2<f32>(0.001),
+                vec2<f32>(0.999),
+            );
+            let caster = select(
+                textureLoad(overlay_texture, at - vec2<i32>(1, 3), 0),
+                textureSampleLevel(overlay_texture, background_sampler, caster_uv, 0.0),
+                hover_active,
+            );
+            let distance = (128.0 - caster.r * 255.0) / 8.0 - expand_px;
             let shadow = 0.16 * (1.0 - smoothstep(-3.0, 9.0, distance));
             return vec4<f32>(0.0, 0.0, 0.0, shadow);
         }
-        glyph_coverage = field.g;
-        sdf = min(0.0, (128.0 - field.r * 255.0) / 8.0);
-        let dx = textureLoad(overlay_texture, at - vec2<i32>(2, 0), 0).r
-               - textureLoad(overlay_texture, at + vec2<i32>(2, 0), 0).r;
-        let dy = textureLoad(overlay_texture, at - vec2<i32>(0, 2), 0).r
-               - textureLoad(overlay_texture, at + vec2<i32>(0, 2), 0).r;
-        grad_2d = normalize(vec2<f32>(dx, dy) + vec2<f32>(1e-6));
+
+        glyph_coverage = select(
+            field.g,
+            clamp(1.0 - smoothstep(-0.75, 0.5, shifted_sdf), 0.0, 1.0),
+            hover_active,
+        );
+        sdf = min(0.0, shifted_sdf);
+        if hover_active {
+            let step_uv = vec2<f32>(2.0) / params.surface_size;
+            let dx = textureSampleLevel(overlay_texture, background_sampler, clamp(sample_uv - vec2<f32>(step_uv.x, 0.0), vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).r
+                   - textureSampleLevel(overlay_texture, background_sampler, clamp(sample_uv + vec2<f32>(step_uv.x, 0.0), vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).r;
+            let dy = textureSampleLevel(overlay_texture, background_sampler, clamp(sample_uv - vec2<f32>(0.0, step_uv.y), vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).r
+                   - textureSampleLevel(overlay_texture, background_sampler, clamp(sample_uv + vec2<f32>(0.0, step_uv.y), vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).r;
+            grad_2d = normalize(vec2<f32>(dx, dy) + vec2<f32>(1e-6));
+        } else {
+            let dx = textureLoad(overlay_texture, at - vec2<i32>(2, 0), 0).r
+                   - textureLoad(overlay_texture, at + vec2<i32>(2, 0), 0).r;
+            let dy = textureLoad(overlay_texture, at - vec2<i32>(0, 2), 0).r
+                   - textureLoad(overlay_texture, at + vec2<i32>(0, 2), 0).r;
+            grad_2d = normalize(vec2<f32>(dx, dy) + vec2<f32>(1e-6));
+        }
     } else if is_liquid_text {
         // Pure Liquid Glass 3D Text Surface: the numerals themselves form the physical glass lenses!
         sdf = eval_liquid_text_sdf(local_px, params.tint);
