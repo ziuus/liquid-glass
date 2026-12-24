@@ -2026,11 +2026,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             // Power-save fast path: 1-tap clear transmission, zero blur/dispersion overhead.
             col = textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb;
         } else if is_liquid_text {
-            // Retain colour across the stroke while filtering texture behind it.
-            let body = smoothstep(0.0, 5.0, depth);
-            let radius = clamp(params.blur_radius * 0.48, 3.0, 12.0);
-            let frosted_txt = sample_frost_blur(uv + off_uv, radius * mix(0.25, 1.0, body));
-            col = mix(sharp_col, frosted_txt, mix(0.26, 0.74, body) - water_hover_falloff * 0.20);
+            let radius = clamp(params.blur_radius * 0.4, 4.0, 18.0);
+            let frosted_txt = sample_frost_blur(uv + off_uv, radius);
+            let text_mix = mix(0.03, 0.16, smoothstep(0.0, 8.0, depth));
+            // Each stroke is a rounded rod of glass: the backdrop bends hard near the
+            // walls, splits slightly into colour, and stays clear through the middle.
+            let wall = pow(1.0 - smoothstep(0.0, 9.0, depth), 1.6);
+            let bend = -grad_2d * wall * 12.0 / params.surface_size;
+            let edge = vec2<f32>(0.001);
+            let lens = vec3<f32>(
+                textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 1.12, edge, 1.0 - edge), 0.0).r,
+                textureSampleLevel(background_texture, background_sampler, clamp(uv + bend, edge, 1.0 - edge), 0.0).g,
+                textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 0.88, edge, 1.0 - edge), 0.0).b,
+            );
+            col = mix(lens, frosted_txt, text_mix);
         } else {
             // Consistent high-quality Apple Liquid Glass optical frost on text-bearing sheets;
             // the outer refractive bevel rim stays razor-sharp while the interior softly
@@ -2099,27 +2108,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let luminance = dot(ambient, vec3<f32>(0.2126, 0.7152, 0.0722));
         let transition = select(0.22, 0.045, params.contrast_mode == 1.0);
         let daylight = smoothstep(threshold - transition, threshold + transition, luminance);
-        let crest = 1.0 - smoothstep(0.3, 2.0, depth);
         let shoulder = smoothstep(0.2, 1.8, depth) * (1.0 - smoothstep(1.8, 6.5, depth));
-        let reflection = crest * (0.16 + 0.52 * glint_power + 0.29 * pow(shadow_facing, 3.0))
-            + shoulder * (0.12 * glint_power + 0.055 * shadow_facing);
-        let caustic = water_edge_caustic * (0.24 + 0.36 * shadow_facing) + water_glint * 0.34;
-        let shine = (reflection * params.specular_strength + caustic) * effective_rim_boost;
-        // Transmit the local hue. Reserve absorption for near-white regions
-        // where the reflection alone would disappear into the wallpaper.
-        // Numerals need a solid body to stay readable on bright wallpapers.
-        let pale = smoothstep(0.56, 0.92, luminance);
-        let absorption = pale * (0.34 + 0.14 * shoulder)
-            + daylight * shoulder * (0.08 + 0.18 * shadow_facing);
-        let body = mix(col, max(col, ambient), 0.18) * (1.0 - absorption);
-        // Pick up the local colour in the broad reflection. A neutral floor
-        // bounds saturation and keeps the stroke visible over pure black.
-        let sky = ambient + vec3<f32>(0.008, 0.012, 0.022);
-        let hue = sky / max(sky.r, max(sky.g, sky.b));
-        let reflected = mix(hue, vec3<f32>(1.0), 0.26 + 0.55 * daylight);
-        let glow = (0.095 + shoulder * 0.065 + water_hover_falloff * 0.04) * (1.0 - pale)
-            + 0.18 * clamp(params.inner_glow, 0.0, 1.0);
-        base_surface = mix(mix(body, reflected, glow), vec3<f32>(1.0), clamp(shine, 0.0, 1.0));
+        // Colour passes through, richer and a little brighter. Daylight adds just
+        // enough shade to keep the digits apart from a pale sky.
+        let absorption = daylight * (0.20 + shoulder * (0.14 + shadow_facing * 0.22));
+        let grey = vec3<f32>(dot(col, vec3<f32>(0.2126, 0.7152, 0.0722)));
+        let clear_body = max(mix(grey, col, 1.25), vec3<f32>(0.0)) * (1.0 + 0.85 * (1.0 - daylight));
+        let transmission = clear_body * (1.0 - absorption) + vec3<f32>(0.010 * (1.0 - daylight));
+        // Two crisp reflections: the key light upper-left, its bounce lower-right.
+        let lip = 1.0 - smoothstep(0.3, 1.7, depth);
+        let spec = lip * (0.36 + 0.75 * pow(light_facing, 3.0) + 0.55 * pow(shadow_facing, 5.0))
+            + shoulder * (pow(light_facing, 6.0) * 0.30 + pow(shadow_facing, 3.0) * 0.16);
+        base_surface = mix(transmission, vec3<f32>(1.0),
+            clamp(spec * max(effective_rim_boost, 0.8), 0.0, 1.0));
     } else if style_mode >= 1.5 {
         // A narrow reflection and a wider inset shadow separate the lens
         // from both pale and dark backdrops without outlining the entire panel.
