@@ -1848,6 +1848,33 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         select(flat_fade, curved_fade, is_curved),
         is_attached,
     );
+
+    // Sticky & expandy liquid hover on panels, pills, docks, islands, and tiles:
+    // edges bulge slightly toward the cursor and stretch in its wake while keeping
+    // screen-attached bezels pinned (top_flush = 0).
+    let panel_ptr_active = !is_liquid_text
+        && style_mode >= 1.5
+        && params.pointer_pos.x > -0.5 && params.pointer_pos.x < 1.5
+        && params.pointer_pos.y > -0.5 && params.pointer_pos.y < 1.5;
+    if panel_ptr_active {
+        let ptr_px = params.pointer_pos * params.surface_size;
+        let pix_px = uv * params.surface_size;
+        let to_pix = pix_px - ptr_px;
+        let r_p = sqrt(max(dot(to_pix, to_pix), 1e-6));
+        let dir_pix = to_pix / r_p;
+        let hover_rad = clamp(min(half_size.x, half_size.y) * 2.2, 72.0, 150.0);
+        let u_h = clamp(1.0 - r_p / hover_rad, 0.0, 1.0);
+        let hover_swell = u_h * u_h * (3.0 - 2.0 * u_h);
+        let vel_px = params.pointer_vel * params.surface_size;
+        let drift = vel_px / sqrt(324.0 + dot(vel_px, vel_px));
+        let trail = to_pix + drift * 28.0;
+        let wake = 1.0 - smoothstep(0.0, hover_rad * 0.85, length(trail));
+        let edge_zone = 1.0 - smoothstep(0.0, 18.0, abs(sdf));
+        let sticky_bulge = (max(dot(grad_2d, -dir_pix), 0.0) * hover_swell * 2.4
+            + max(dot(grad_2d, drift), 0.0) * wake * 2.8) * edge_zone;
+        let expand_bulge = (hover_swell * 1.6 + wake * 0.7) * edge_zone;
+        sdf -= min(sticky_bulge + expand_bulge, 4.5) * top_flush;
+    }
     
     // ════════════════════════════════════════════
     // 1b. PHYSICAL 3D DIRECTIONAL AMBIENT CONTACT SHADOW
@@ -1971,11 +1998,29 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let waist_pinch = row_speed * 0.020 * (1.0 - abs(y_norm));
         let extent = vec2<f32>(params.tint.y * (1.0 + lead_taper - waist_pinch), params.curvature);
         let row_r = 16.0 + 6.0 * row_speed;
-        let d = -rr_sdf(p, extent, row_r);
+        var d = -rr_sdf(p, extent, row_r);
+        let n = rr_normal_fd(p, extent, row_r);
+        if ptr_active {
+            let ptr_px = params.pointer_pos * params.surface_size;
+            let pix_px = uv * params.surface_size;
+            let to_pix = pix_px - ptr_px;
+            let r_p = sqrt(max(dot(to_pix, to_pix), 1e-6));
+            let dir_pix = to_pix / r_p;
+            let u_h = clamp(1.0 - r_p / 110.0, 0.0, 1.0);
+            let hover_swell = u_h * u_h * (3.0 - 2.0 * u_h);
+            let vel_px = params.pointer_vel * params.surface_size;
+            let drift = vel_px / sqrt(324.0 + dot(vel_px, vel_px));
+            let trail = to_pix + drift * 24.0;
+            let wake = 1.0 - smoothstep(0.0, 95.0, length(trail));
+            let edge_zone = 1.0 - smoothstep(0.0, 16.0, abs(d));
+            let sticky = (max(dot(n, -dir_pix), 0.0) * hover_swell * 2.2
+                + max(dot(n, drift), 0.0) * wake * 2.5) * edge_zone;
+            let expand = (hover_swell * 1.4 + wake * 0.6) * edge_zone;
+            d += min(sticky + expand, 4.0);
+        }
         let inner_safe = smoothstep(0.5, 2.0, depth);
         row_mask = smoothstep(-0.75, 0.75, d) * inner_safe;
         if d > -0.75 {
-            let n = rr_normal_fd(p, extent, row_r);
             let lip = 1.0 - smoothstep(0.0, 11.0 + 5.0 * row_speed, d);
             row_offset = row_mask * (n * (15.0 + 16.0 * row_speed) * lip - p * vec2<f32>(0.05, 0.24));
             row_rim = row_mask * (1.0 - smoothstep(0.0, 5.5 + 3.5 * row_speed, d));
