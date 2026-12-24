@@ -70,6 +70,7 @@ pub struct GlassRenderer {
     uniform_data: Vec<u8>,
     bg_texture: wgpu::Texture,
     overlay_texture: wgpu::Texture,
+    last_overlay: Vec<u8>,
     bg_bind_group: wgpu::BindGroup,
     bg_sampler: wgpu::Sampler,
     start_time: Instant,
@@ -404,6 +405,7 @@ impl GlassRenderer {
             uniform_data: Vec::new(),
             bg_texture,
             overlay_texture,
+            last_overlay: Vec::new(),
             bg_bind_group,
             bg_sampler,
             start_time: Instant::now(),
@@ -945,6 +947,15 @@ impl GlassRenderer {
             return;
         }
         if width > 0 && height > 0 {
+            // Glass often animates while its text does not: skip the unchanged upload.
+            if self.overlay_texture.width() == width
+                && self.overlay_texture.height() == height
+                && self.last_overlay == rgba_data
+            {
+                return;
+            }
+            self.last_overlay.clear();
+            self.last_overlay.extend_from_slice(rgba_data);
             let mips = if width.min(height) >= 4 { 3 } else { 1 };
             if self.overlay_texture.width() != width
                 || self.overlay_texture.height() != height
@@ -1200,11 +1211,23 @@ fn ink_mask(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
             cell[1] += cover;
         }
     }
-    // Two 3x3 box passes give a smooth halo of roughly 8 px.
+    // Two 3x3 box passes give a smooth halo of roughly 8 px. Only the area
+    // around the ink can change, so the rest of the surface is skipped.
+    let (mut x0, mut x1, mut y0, mut y1) = (mw, 0, mh, 0);
+    for (i, cell) in cells.iter().enumerate() {
+        if cell[1] > 0.0 {
+            let (x, y) = (i % mw, i / mw);
+            (x0, x1) = (x0.min(x), x1.max(x + 1));
+            (y0, y1) = (y0.min(y), y1.max(y + 1));
+        }
+    }
+    let (x0, x1) = (x0.saturating_sub(2), (x1 + 2).min(mw));
+    let (y0, y1) = (y0.saturating_sub(2), (y1 + 2).min(mh));
+    let mut src = cells.clone();
     for _ in 0..2 {
-        let src = cells.clone();
-        for y in 0..mh {
-            for x in 0..mw {
+        src.copy_from_slice(&cells);
+        for y in y0..y1 {
+            for x in x0..x1 {
                 let mut sum = [0.0f32; 2];
                 for ny in y.saturating_sub(1)..(y + 2).min(mh) {
                     for nx in x.saturating_sub(1)..(x + 2).min(mw) {
