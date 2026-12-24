@@ -956,11 +956,7 @@ impl GlassRenderer {
             }
             self.last_overlay.clear();
             self.last_overlay.extend_from_slice(rgba_data);
-            let mips = if width.min(height) >= 4 { 3 } else { 1 };
-            if self.overlay_texture.width() != width
-                || self.overlay_texture.height() != height
-                || self.overlay_texture.mip_level_count() != mips
-            {
+            if self.overlay_texture.width() != width || self.overlay_texture.height() != height {
                 let size = wgpu::Extent3d {
                     width,
                     height,
@@ -969,7 +965,7 @@ impl GlassRenderer {
                 self.overlay_texture = self.device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("Overlay Texture"),
                     size,
-                    mip_level_count: mips,
+                    mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: wgpu::TextureFormat::Rgba8Unorm,
@@ -1004,29 +1000,6 @@ impl GlassRenderer {
                     depth_or_array_layers: 1,
                 },
             );
-
-            if mips == 3 {
-                let (mw, mh) = (width >> 2, height >> 2);
-                self.queue.write_texture(
-                    wgpu::ImageCopyTexture {
-                        texture: &self.overlay_texture,
-                        mip_level: 2,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    &ink_mask(width, height, rgba_data),
-                    wgpu::ImageDataLayout {
-                        offset: 0,
-                        bytes_per_row: Some(4 * mw),
-                        rows_per_image: Some(mh),
-                    },
-                    wgpu::Extent3d {
-                        width: mw,
-                        height: mh,
-                        depth_or_array_layers: 1,
-                    },
-                );
-            }
         }
     }
 
@@ -1182,82 +1155,5 @@ mod motion_tests {
         assert!(filtered_velocity(velocity, 0.0, 0.1).abs() < velocity.abs() * 0.06);
         assert_eq!(filtered_velocity(velocity, 0.12, 1.0), 0.0);
         assert_eq!(filtered_velocity(velocity, 0.12, 0.0), 0.0);
-    }
-}
-
-/// Soft quarter-resolution mask of the solid ink in a premultiplied RGBA overlay.
-/// Alpha is coverage; red is coverage times ink luminance. Translucent fills are ignored.
-fn ink_mask(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
-    let (w, mw, mh) = (
-        width as usize,
-        (width >> 2) as usize,
-        (height >> 2) as usize,
-    );
-    let mut cells = vec![[0.0f32; 2]; mw * mh];
-    for y in 0..mh * 4 {
-        for x in 0..mw * 4 {
-            let p = &rgba[(y * w + x) * 4..][..4];
-            if p[3] <= 89 {
-                continue;
-            }
-            let a = p[3] as f32;
-            let t = ((a / 255.0 - 0.35) / 0.40).clamp(0.0, 1.0);
-            let cover = t * t * (3.0 - 2.0 * t) / 16.0;
-            // Gamma 2.0 is close enough to tell light ink from dark ink.
-            let lin = |c: u8| (c as f32 / a).min(1.0).powi(2);
-            let luma = 0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2]);
-            let cell = &mut cells[(y / 4) * mw + x / 4];
-            cell[0] += cover * luma;
-            cell[1] += cover;
-        }
-    }
-    // Two 3x3 box passes give a smooth halo of roughly 8 px. Only the area
-    // around the ink can change, so the rest of the surface is skipped.
-    let (mut x0, mut x1, mut y0, mut y1) = (mw, 0, mh, 0);
-    for (i, cell) in cells.iter().enumerate() {
-        if cell[1] > 0.0 {
-            let (x, y) = (i % mw, i / mw);
-            (x0, x1) = (x0.min(x), x1.max(x + 1));
-            (y0, y1) = (y0.min(y), y1.max(y + 1));
-        }
-    }
-    let (x0, x1) = (x0.saturating_sub(2), (x1 + 2).min(mw));
-    let (y0, y1) = (y0.saturating_sub(2), (y1 + 2).min(mh));
-    let mut src = cells.clone();
-    for _ in 0..2 {
-        src.copy_from_slice(&cells);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let mut sum = [0.0f32; 2];
-                for ny in y.saturating_sub(1)..(y + 2).min(mh) {
-                    for nx in x.saturating_sub(1)..(x + 2).min(mw) {
-                        sum[0] += src[ny * mw + nx][0];
-                        sum[1] += src[ny * mw + nx][1];
-                    }
-                }
-                cells[y * mw + x] = [sum[0] / 9.0, sum[1] / 9.0];
-            }
-        }
-    }
-    cells
-        .iter()
-        .flat_map(|c| {
-            let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-            [q(c[0]), 0, 0, q(c[1])]
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod ink_mask_tests {
-    use super::ink_mask;
-
-    #[test]
-    fn solid_ink_counts_and_translucent_fills_do_not() {
-        let solid = ink_mask(32, 32, &[255u8; 32 * 32 * 4]);
-        let centre = (4 * 8 + 4) * 4;
-        assert!(solid[centre] > 250 && solid[centre + 3] > 250);
-        let faint = ink_mask(32, 32, &[40u8; 32 * 32 * 4]);
-        assert!(faint.iter().all(|&v| v == 0));
     }
 }

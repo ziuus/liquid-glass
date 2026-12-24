@@ -938,10 +938,19 @@ fn test_render_calibration_snapshots() {
             )
             .await;
             let center = ((cfg.height / 2 * cfg.width + cfg.width / 2) * 4) as usize;
-            for c in 0..3 {
+            if is_light > 0.5 || color[0] < 100 {
+                for c in 0..3 {
+                    assert!(
+                        pixels[center + c].abs_diff(color[c]) <= 6,
+                        "expected pure glass transmission for {color:?}, is_light={is_light}: {:?}",
+                        &pixels[center..center + 3]
+                    );
+                }
+            } else {
+                // White-ink mode (is_light=0) smoothly rolls off bright areas via smart-glass tone curve.
                 assert!(
-                    pixels[center + c].abs_diff(color[c]) <= 6,
-                    "expected pure glass transmission for {color:?}, is_light={is_light}: {:?}",
+                    pixels[center] < color[0] - 20 && pixels[center + 2] >= pixels[center],
+                    "expected tone-rolled glass for {color:?}, is_light={is_light}: {:?}",
                     &pixels[center..center + 3]
                 );
             }

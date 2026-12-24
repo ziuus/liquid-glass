@@ -272,30 +272,6 @@ fn sample_frost_blur(uv: vec2<f32>, radius: f32) -> vec3<f32> {
     return col / total_w;
 }
 
-// Adapt the glass only where there is ink, so the rest of the pane is untouched.
-// Mip 2 of the overlay holds a soft quarter-resolution ink mask (a = coverage,
-// r = coverage * ink luminance). Darken behind light ink, or lift behind dark ink.
-fn adapt_behind_ink(bg: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
-    let m = textureSampleLevel(overlay_texture, background_sampler, uv, 2.0);
-    if m.a <= 0.004 {
-        return bg;
-    }
-    let ink_l = m.r / m.a;
-    let amount = smoothstep(0.0, 0.16, m.a);
-    let bg_l = dot(bg, vec3<f32>(0.2126, 0.7152, 0.0722));
-    if ink_l > 0.6 {
-        let max_l = (ink_l + 0.05) / 4.5 - 0.05;
-        let scale = clamp(max_l / max(bg_l, 0.001), 0.4, 1.0);
-        return bg * mix(1.0, scale, amount);
-    }
-    if ink_l < 0.08 {
-        let min_l = 4.5 * (ink_l + 0.05) - 0.05;
-        let lift = clamp((min_l - bg_l) / max(1.0 - bg_l, 0.001), 0.0, 0.6);
-        return mix(bg, vec3<f32>(1.0), lift * amount);
-    }
-    return bg;
-}
-
 // ── Struct for Clean Minimalist Element Appearance ──
 struct ElementAppearance {
     glyph_mask: f32,
@@ -2180,7 +2156,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let slab_h = sqrt(max(0.0, 1.0 - (1.0 - t) * (1.0 - t)));
         let slab = clamp(bezel / 36.0, 0.0, 1.0) * (1.0 - 0.6 * effective_light);
         let transmit = exp(-vec3<f32>(0.075, 0.045, 0.030) * slab_h * slab);
-        let body_color = col * transmit;
+        // Smart-glass tone curve for white ink: shadows and midtones pass through, bright
+        // areas roll off smoothly. It acts on the whole pane, so nothing gets a halo, and
+        // gradients and detail behind the glass survive.
+        let lit = col * transmit;
+        let lit_l = dot(lit, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let knee = 0.15;
+        let room = 0.19;
+        let rolled = knee + room * (1.0 - exp(-max(lit_l - knee, 0.0) / room));
+        let tone = select(1.0, rolled / max(lit_l, 0.001), lit_l > knee);
+        // Darkened warm colours turn brown, so rolled-off areas cool towards a clear blue-grey.
+        let cool = vec3<f32>(lit_l) * vec3<f32>(0.90, 1.01, 1.16);
+        let toned = mix(lit, cool, 0.8 * (1.0 - tone)) * tone;
+        let body_color = mix(toned, lit, effective_light);
         let selected = body_color;
         base_surface = mix(selected * (1.0 - max(shade, row_inset)), vec3<f32>(1.0),
             clamp((highlight + vec3<f32>(row_glint)) * effective_rim_boost, vec3<f32>(0.0), vec3<f32>(1.0)));
@@ -2312,23 +2300,17 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Composite dynamic interactive UI vector overlay (premultiplied sRGB -> premultiplied linear)
     let overlay = sample_overlay_linear(uv);
-    // Seat icons and labels in the glass: a soft cast shadow below, a lit upper-left edge.
+    // Seat icons and labels in the glass with a lit upper-left edge.
     let seated = style_mode >= 1.5 && !is_liquid_text;
     var edge_sheen = 0.0;
     if seated {
         let ov_dims = vec2<i32>(textureDimensions(overlay_texture, 0));
         let ov_at = vec2<i32>(uv * params.surface_size);
-        if overlay.a < 0.99 {
-            let cast_at = clamp(ov_at - vec2<i32>(0, 2), vec2<i32>(0), ov_dims - vec2<i32>(1));
-            let cast_a = textureLoad(overlay_texture, cast_at, 0).a;
-            fin *= 1.0 - 0.14 * max(cast_a - overlay.a, 0.0);
-        }
         if overlay.a > 0.01 {
             let lit_at = clamp(ov_at + vec2<i32>(vec2<f32>(round(light_vec_2d.x), round(light_vec_2d.y))), vec2<i32>(0), ov_dims - vec2<i32>(1));
             let lit_a = textureLoad(overlay_texture, lit_at, 0).a;
             edge_sheen = max(overlay.a - lit_a, 0.0) * 0.22;
         }
-        fin = adapt_behind_ink(fin, uv);
     }
     fin = fin * (1.0 - overlay.a) + overlay.rgb;
     fin = mix(fin, vec3<f32>(1.0), edge_sheen);
