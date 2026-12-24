@@ -272,6 +272,30 @@ fn sample_frost_blur(uv: vec2<f32>, radius: f32) -> vec3<f32> {
     return col / total_w;
 }
 
+// Adapt the glass only where there is ink, so the rest of the pane is untouched.
+// Mip 2 of the overlay holds a soft quarter-resolution ink mask (a = coverage,
+// r = coverage * ink luminance). Darken behind light ink, or lift behind dark ink.
+fn adapt_behind_ink(bg: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    let m = textureSampleLevel(overlay_texture, background_sampler, uv, 2.0);
+    if m.a <= 0.004 {
+        return bg;
+    }
+    let ink_l = m.r / m.a;
+    let amount = smoothstep(0.0, 0.16, m.a);
+    let bg_l = dot(bg, vec3<f32>(0.2126, 0.7152, 0.0722));
+    if ink_l > 0.6 {
+        let max_l = (ink_l + 0.05) / 4.5 - 0.05;
+        let scale = clamp(max_l / max(bg_l, 0.001), 0.4, 1.0);
+        return bg * mix(1.0, scale, amount);
+    }
+    if ink_l < 0.08 {
+        let min_l = 4.5 * (ink_l + 0.05) - 0.05;
+        let lift = clamp((min_l - bg_l) / max(1.0 - bg_l, 0.001), 0.0, 0.6);
+        return mix(bg, vec3<f32>(1.0), lift * amount);
+    }
+    return bg;
+}
+
 // ── Struct for Clean Minimalist Element Appearance ──
 struct ElementAppearance {
     glyph_mask: f32,
@@ -2304,6 +2328,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let lit_a = textureLoad(overlay_texture, lit_at, 0).a;
             edge_sheen = max(overlay.a - lit_a, 0.0) * 0.22;
         }
+        fin = adapt_behind_ink(fin, uv);
     }
     fin = fin * (1.0 - overlay.a) + overlay.rgb;
     fin = mix(fin, vec3<f32>(1.0), edge_sheen);
