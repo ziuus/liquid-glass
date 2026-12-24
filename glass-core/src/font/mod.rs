@@ -204,6 +204,14 @@ impl UIFont {
         }
     }
 
+    /// Thin strokes vanish into busy glass, so small labels get one heavier weight.
+    fn optical_weight(px: f32, weight: FontWeight) -> FontWeight {
+        match weight {
+            FontWeight::Regular | FontWeight::Medium if px < 14.0 => FontWeight::SemiBold,
+            other => other,
+        }
+    }
+
     /// Optical tracking in pixels: open up small labels, tighten large numerals.
     fn tracking(px: f32) -> f32 {
         if px < 14.0 {
@@ -216,7 +224,7 @@ impl UIFont {
     }
 
     pub fn measure_text(&self, text: &str, size: f32, weight: FontWeight) -> f32 {
-        let font = self.get_font(weight);
+        let font = self.get_font(Self::optical_weight(size, weight));
         let scale = PxScale::from(size * Self::global_scale());
         let scaled = font.as_scaled(scale);
         let mut width = 0.0;
@@ -229,7 +237,7 @@ impl UIFont {
 
     /// Calculate the baseline y coordinate that centers text vertically around `cy`.
     pub fn vertical_center_baseline(&self, cy: f32, size: f32, weight: FontWeight) -> f32 {
-        let font = self.get_font(weight);
+        let font = self.get_font(Self::optical_weight(size, weight));
         let scale = PxScale::from(size * Self::global_scale());
         let scaled = font.as_scaled(scale);
         cy + (scaled.ascent() + scaled.descent()) * 0.5
@@ -344,7 +352,7 @@ impl UIFont {
         color: [u8; 4],
         weight: FontWeight,
     ) -> f32 {
-        let font = self.get_font(weight);
+        let font = self.get_font(Self::optical_weight(size, weight));
         let scale = PxScale::from(size * Self::global_scale());
         let scaled = font.as_scaled(scale);
         let mut pen_x = x;

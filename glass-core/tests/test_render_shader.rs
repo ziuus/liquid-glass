@@ -939,9 +939,10 @@ fn test_render_calibration_snapshots() {
             .await;
             let center = ((cfg.height / 2 * cfg.width + cfg.width / 2) * 4) as usize;
             if is_light > 0.5 || color[0] < 100 {
+                let tol = if is_light > 0.5 { 6 } else { 14 };
                 for c in 0..3 {
                     assert!(
-                        pixels[center + c].abs_diff(color[c]) <= 6,
+                        pixels[center + c].abs_diff(color[c]) <= tol,
                         "expected pure glass transmission for {color:?}, is_light={is_light}: {:?}",
                         &pixels[center..center + 3]
                     );

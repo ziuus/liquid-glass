@@ -2156,18 +2156,17 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let slab_h = sqrt(max(0.0, 1.0 - (1.0 - t) * (1.0 - t)));
         let slab = clamp(bezel / 36.0, 0.0, 1.0) * (1.0 - 0.6 * effective_light);
         let transmit = exp(-vec3<f32>(0.075, 0.045, 0.030) * slab_h * slab);
-        // Smart-glass tone curve for white ink: shadows and midtones pass through, bright
-        // areas roll off smoothly. It acts on the whole pane, so nothing gets a halo, and
+        // Gentle tone curve: most of the backdrop passes through untouched and only the
+        // brightest areas roll off. It acts on the whole pane, so nothing gets a halo, and
         // gradients and detail behind the glass survive.
         let lit = col * transmit;
         let lit_l = dot(lit, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let knee = 0.15;
-        let room = 0.19;
+        let knee = 0.34;
+        let room = 0.26;
         let rolled = knee + room * (1.0 - exp(-max(lit_l - knee, 0.0) / room));
         let tone = select(1.0, rolled / max(lit_l, 0.001), lit_l > knee);
-        // Darkened warm colours turn brown, so rolled-off areas cool towards a clear blue-grey.
-        let cool = vec3<f32>(lit_l) * vec3<f32>(0.90, 1.01, 1.16);
-        let toned = mix(lit, cool, 0.8 * (1.0 - tone)) * tone;
+        // Keep the wallpaper's own hue, a touch richer, with no colour cast.
+        let toned = max(mix(vec3<f32>(lit_l), lit, 1.15) * tone, vec3<f32>(0.0));
         let body_color = mix(toned, lit, effective_light);
         let selected = body_color;
         base_surface = mix(selected * (1.0 - max(shade, row_inset)), vec3<f32>(1.0),
