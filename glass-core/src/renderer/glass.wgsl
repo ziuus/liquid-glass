@@ -2174,12 +2174,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let transition = select(0.22, 0.045, params.contrast_mode == 1.0);
         let daylight = smoothstep(threshold - transition, threshold + transition, luminance);
         let shoulder = smoothstep(0.2, 1.8, depth) * (1.0 - smoothstep(1.8, 6.5, depth));
-        // Colour passes through, richer and a little brighter. Daylight adds just
-        // enough shade to keep the digits apart from a pale sky.
-        let absorption = daylight * (0.20 + shoulder * (0.14 + shadow_facing * 0.22));
+        // A milky body keeps the digits readable on any wallpaper while the refracted
+        // backdrop still shows through: pale glass normally, smoked glass on very
+        // bright areas.
+        let pale_sky = smoothstep(0.42, 0.66, luminance);
         let grey = vec3<f32>(dot(col, vec3<f32>(0.2126, 0.7152, 0.0722)));
-        let clear_body = max(mix(grey, col, 1.25), vec3<f32>(0.0)) * (1.0 + 0.85 * (1.0 - daylight));
-        let transmission = clear_body * (1.0 - absorption) + vec3<f32>(0.010 * (1.0 - daylight));
+        let rich = max(mix(grey, col, 1.25), vec3<f32>(0.0));
+        // Clear through the middle, light gathering towards the walls: a solid rod of
+        // glass, not a flat grey fill.
+        let wall = 1.0 - smoothstep(0.5, 7.5, depth);
+        let gather = 0.15 + 0.34 * wall * wall + 0.14 * wall * (light_facing + 0.6 * shadow_facing);
+        let lit_rod = rich * (1.0 + 0.45 * (1.0 - luminance));
+        let milk = mix(lit_rod, vec3<f32>(0.95, 0.97, 1.0), clamp(gather, 0.0, 0.75));
+        let smoke = rich * (0.66 - 0.28 * wall) + vec3<f32>(0.015, 0.018, 0.028);
+        let transmission = mix(milk, smoke, pale_sky);
         // Two crisp reflections: the key light upper-left, its bounce lower-right.
         let lip = 1.0 - smoothstep(0.3, 1.7, depth);
         let spec = lip * (0.36 + 0.75 * pow(light_facing, 3.0) + 0.55 * pow(shadow_facing, 5.0))
