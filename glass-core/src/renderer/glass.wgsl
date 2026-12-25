@@ -2233,8 +2233,23 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let tone = select(1.0, rolled / max(lit_l, 0.001), lit_l > knee);
         let toned = max(mix(vec3<f32>(lit_l), lit, 1.15) * tone, vec3<f32>(0.0));
         let body_color = mix(toned, lit, effective_light);
-        base_surface = mix(body_color * (1.0 - max(shade, row_inset)), vec3<f32>(1.0),
-            clamp((highlight + vec3<f32>(row_glint)) * effective_rim_boost, vec3<f32>(0.0), vec3<f32>(1.0)));
+        // Adapt Fresnel rim hue and intensity to the exact pixel color directly behind each edge:
+        // dark forest -> subtle sage sheen, autumn -> warm champagne-gold, sky -> crisp ice-white.
+        let edge_max = max(max(col.r, col.g), max(col.b, 0.001));
+        let edge_chroma = clamp(col / edge_max, vec3<f32>(0.0), vec3<f32>(1.0));
+        let edge_sat = edge_max - min(min(col.r, col.g), col.b);
+        let tint_strength = clamp(0.45 + edge_sat * 0.40, 0.45, 0.78);
+        let rim_color = mix(
+            vec3<f32>(1.0),
+            mix(edge_chroma, vec3<f32>(1.0), 0.28 + 0.36 * bright),
+            tint_strength,
+        );
+        let rim_gain = mix(0.62, 1.0, smoothstep(0.03, 0.55, luma));
+        base_surface = mix(
+            body_color * (1.0 - max(shade, row_inset)),
+            rim_color,
+            clamp((highlight + vec3<f32>(row_glint)) * effective_rim_boost * rim_gain, vec3<f32>(0.0), vec3<f32>(1.0)),
+        );
     } else if effective_light > 0.5 {
         // ── LIGHT / WHITE BACKDROP: CRYSTALLINE SPECULAR GLINT + SHADOW-SIDE OPTICAL GROUNDING ──
         if is_liquid_text {
