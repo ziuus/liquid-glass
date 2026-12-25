@@ -22,13 +22,9 @@ pub(crate) fn blend_premul_px(buf: &mut [u8], idx: usize, color: [u8; 4], cov: f
     buf[idx + 3] = (src_a + (buf[idx + 3] as u32 * inv_a + 127) / 255).min(255) as u8;
 }
 
-static GLOBAL_FONT_SCALE: AtomicU32 = AtomicU32::new(1.14f32.to_bits());
+static GLOBAL_FONT_SCALE: AtomicU32 = AtomicU32::new(1.08f32.to_bits());
 
-const FONT_BOLD: &[u8] = include_bytes!("../../assets/fonts/Quicksand-Bold.ttf");
-const FONT_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Quicksand-SemiBold.ttf");
-const DISPLAY_FACE: &[u8] = include_bytes!("../../assets/fonts/Quicksand-VariableFont_wght.ttf");
-const FONT_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/Quicksand-Medium.ttf");
-const FONT_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Quicksand-Regular.ttf");
+const PLUS_JAKARTA_VAR: &[u8] = include_bytes!("../../assets/fonts/PlusJakartaSans-Variable.ttf");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FontWeight {
@@ -57,16 +53,18 @@ impl Default for UIFont {
 
 impl UIFont {
     pub fn new() -> Self {
-        let mut display =
-            FontRef::try_from_slice(DISPLAY_FACE).expect("Embedded Quicksand Variable");
-        display.set_variation(b"wght", 680.0);
+        let make = |wght: f32| {
+            let mut f = FontRef::try_from_slice(PLUS_JAKARTA_VAR)
+                .expect("Embedded Plus Jakarta Sans Variable font");
+            f.set_variation(b"wght", wght);
+            f
+        };
         Self {
-            display,
-            bold: FontRef::try_from_slice(FONT_BOLD).expect("Valid Quicksand Bold font"),
-            semibold: FontRef::try_from_slice(FONT_SEMIBOLD)
-                .expect("Valid Quicksand SemiBold font"),
-            medium: FontRef::try_from_slice(FONT_MEDIUM).expect("Valid Quicksand Medium font"),
-            regular: FontRef::try_from_slice(FONT_REGULAR).expect("Valid Quicksand Regular font"),
+            display: make(620.0),
+            bold: make(700.0),
+            semibold: make(600.0),
+            medium: make(500.0),
+            regular: make(400.0),
         }
     }
 
@@ -204,20 +202,23 @@ impl UIFont {
         }
     }
 
-    /// Thin strokes vanish into busy glass, so small labels get one heavier weight.
+    /// Preserve clear hierarchy between titles (SemiBold) and descriptions (Medium/Regular).
+    /// Only bump very tiny Regular body copy (< 12.5px) up one notch to stay legible over glass.
     fn optical_weight(px: f32, weight: FontWeight) -> FontWeight {
         match weight {
-            FontWeight::Regular | FontWeight::Medium if px < 14.0 => FontWeight::SemiBold,
+            FontWeight::Regular if px < 12.5 => FontWeight::Medium,
             other => other,
         }
     }
 
-    /// Optical tracking in pixels: open up small labels, tighten large numerals.
+    /// Optical tracking in pixels tuned for Plus Jakarta Sans.
     fn tracking(px: f32) -> f32 {
-        if px < 14.0 {
-            0.25
-        } else if px > 28.0 {
-            -px * 0.012
+        if px < 12.5 {
+            0.12
+        } else if px > 24.0 {
+            -px * 0.018
+        } else if px >= 15.0 {
+            -px * 0.008
         } else {
             0.0
         }

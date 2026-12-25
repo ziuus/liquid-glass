@@ -1984,12 +1984,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             row_rim = row_mask * (1.0 - smoothstep(0.0, 5.5 + 3.5 * row_speed, d));
             let facing = dot(n, vec2<f32>(-0.6, -0.8));
             let dir_sign = select(-1.0, 1.0, row_vel >= 0.0);
-            let lead_flare = pow(max(n.y * dir_sign, 0.0), 1.5) * 0.48 * row_speed;
-            let side_flare = pow(abs(n.x), 1.5) * 0.45 * row_speed;
-            let row_crest = smoothstep(0.0, 0.8, d) * (1.0 - smoothstep(0.8, 2.6 + 1.0 * row_speed, d));
-            let row_shoulder = smoothstep(0.4, 1.8, d) * (1.0 - smoothstep(1.8, 6.5 + 3.0 * row_speed, d)) * 0.16 * row_speed;
-            row_glint = row_mask * (row_crest * (0.045 + 0.58 * pow(max(facing, 0.0), 2.0) + 0.34 * pow(max(-facing, 0.0), 2.0) + lead_flare + side_flare) + row_shoulder);
-            row_inset = row_mask * smoothstep(1.2, 2.8, d) * (1.0 - smoothstep(2.8, 6.5, d)) * (0.035 + 0.045 * row_speed);
+            let lead_flare = pow(max(n.y * dir_sign, 0.0), 1.8) * 0.24 * row_speed;
+            let side_flare = pow(abs(n.x), 1.8) * 0.18 * row_speed;
+            let row_crest = smoothstep(0.0, 0.55, d) * (1.0 - smoothstep(0.55, 1.55 + 0.5 * row_speed, d));
+            let row_shoulder = smoothstep(0.4, 1.2, d) * (1.0 - smoothstep(1.2, 3.4 + 1.2 * row_speed, d)) * 0.035 * row_speed;
+            row_glint = row_mask * (row_crest * (0.03 + 0.34 * pow(max(facing, 0.0), 2.4) + 0.16 * pow(max(-facing, 0.0), 2.6) + lead_flare + side_flare) + row_shoulder);
+            row_inset = row_mask * smoothstep(1.0, 2.2, d) * (1.0 - smoothstep(2.2, 4.8, d)) * (0.025 + 0.025 * row_speed);
         }
     }
 
@@ -2196,31 +2196,31 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // pure refracted wallpaper light.
         let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
         let bright = smoothstep(0.08, 0.82, luma);
-        let lip_entry = smoothstep(0.0, 0.75, depth);
-        let key_lobe = pow(light_facing, 2.0);
-        let bounce_lobe = pow(shadow_facing, 2.2);
-        // Curved corners catch both overhead light and ground bounce even on pitch-dark bark.
+        let lip_entry = smoothstep(0.0, 0.55, depth);
+        let key_lobe = pow(light_facing, 2.3);
+        let bounce_lobe = pow(shadow_facing, 2.6);
+        // Only the lit curve and subtle opposite bounce catch light — zero chalky outline on dark sides.
         let corner = clamp(2.0 * abs(eff_grad.x * eff_grad.y), 0.0, 1.0);
-        let reflection = 0.20 + 0.82 * key_lobe + 0.56 * bounce_lobe + 0.22 * corner;
-        // Crisp narrow Fresnel rim (brighter against dark backgrounds, never washed out).
-        let dark_clarity = mix(1.06, 0.84, bright);
-        let crest = lip_entry * (1.0 - smoothstep(0.65, 2.35, depth)) * 0.44;
+        let reflection = 0.03 + 0.64 * key_lobe + 0.26 * bounce_lobe + 0.14 * corner;
+        // Razor-thin optical Fresnel lip (zero white shadow/haze band on dark panels).
+        let dark_clarity = mix(0.76, 0.88, bright);
+        let crest = lip_entry * (1.0 - smoothstep(0.55, 1.45, depth)) * 0.24;
         let crest_rgb = vec3<f32>(
-            lip_entry * (1.0 - smoothstep(0.65, 2.65, depth)) * 0.44,
+            lip_entry * (1.0 - smoothstep(0.55, 1.65, depth)) * 0.24,
             crest,
-            lip_entry * (1.0 - smoothstep(0.65, 2.15, depth)) * 0.44,
+            lip_entry * (1.0 - smoothstep(0.55, 1.25, depth)) * 0.24,
         );
-        // Broad glossy shoulder just inside the curved lip (gives physical thickness).
-        let shoulder = lip_entry * (1.0 - smoothstep(0.8, 10.5, depth)) * 0.11 * (0.25 + 0.75 * key_lobe + 0.35 * bounce_lobe);
+        // Barely-there optical lip roll (tight 3.2px falloff, zero chalky inner fog).
+        let shoulder = lip_entry * (1.0 - smoothstep(0.5, 3.2, depth)) * 0.024 * (0.20 + 0.80 * key_lobe + 0.20 * bounce_lobe);
         // Soft return shadow right beside the bright rim on pale/bright backdrops only.
         let pale = smoothstep(0.55, 0.90, luma);
-        let inset = smoothstep(0.9, 2.8, depth) * (1.0 - smoothstep(2.8, 8.5, depth));
-        let shade = inset * (0.012 + 0.032 * shadow_facing + 0.052 * pale) * top_flush;
-        // Subtle optical light-guide energy along the curved bezel using the backdrop's own hue.
-        let rim_zone = pow(u, 1.8) * top_flush;
-        let internal_guide = col * (0.26 * rim_zone * (0.3 + 0.7 * bounce_lobe + 0.4 * key_lobe));
+        let inset = smoothstep(0.9, 2.4, depth) * (1.0 - smoothstep(2.4, 6.0, depth));
+        let shade = inset * (0.010 + 0.026 * shadow_facing + 0.044 * pale) * top_flush;
+        // Subtle backdrop-hued internal light guide along the curved bezel.
+        let rim_zone = pow(u, 2.4) * top_flush;
+        let internal_guide = col * (0.06 * rim_zone * (0.25 + 0.75 * bounce_lobe + 0.35 * key_lobe));
         let shine = (crest_rgb + vec3<f32>(shoulder)) * (reflection * params.specular_strength * dark_clarity);
-        let highlight = (shine + vec3<f32>(water_edge_caustic * 0.24 + water_glint * 0.32)) * top_flush;
+        let highlight = (shine + vec3<f32>(water_edge_caustic * 0.16 + water_glint * 0.22)) * top_flush;
         // Ultra-clear glass body transmission (no milky veil, no darkening overlay).
         let slab_h = sqrt(max(0.0, 1.0 - (1.0 - t) * (1.0 - t)));
         let slab = clamp(bezel / 36.0, 0.0, 1.0) * (1.0 - 0.6 * effective_light);
