@@ -1081,25 +1081,50 @@ impl Drop for WallpaperManager {
 
 fn dirs_cache_awww() -> Option<String> {
     let home = std::env::var("HOME").ok()?;
-    let cache_dir = format!("{}/.cache/awww", home);
-    if let Ok(entries) = std::fs::read_dir(cache_dir) {
-        for version_entry in entries.flatten() {
-            if let Ok(mon_entries) = std::fs::read_dir(version_entry.path()) {
-                for mon_entry in mon_entries.flatten() {
-                    if let Ok(bytes) = std::fs::read(mon_entry.path()) {
-                        let s = String::from_utf8_lossy(&bytes);
-                        for part in s.split(|c: char| c == '\0' || c.is_whitespace()) {
-                            let trimmed = part.trim();
-                            if trimmed.starts_with('/') && std::path::Path::new(trimmed).exists() {
-                                return Some(trimmed.to_string());
-                            }
-                        }
+    dirs_cache_awww_at(&std::path::Path::new(&home).join(".cache/awww"))
+}
+
+fn dirs_cache_awww_at(cache_dir: &std::path::Path) -> Option<String> {
+    // More than one awww version or monitor can leave an existing record.
+    // Prefer the latest valid cache record, not unspecified read_dir order.
+    // Use the record path as a stable tie-breaker for equal timestamps.
+    let mut newest: Option<(std::time::SystemTime, std::path::PathBuf, String)> = None;
+    let entries = std::fs::read_dir(cache_dir).ok()?;
+    for version_entry in entries.flatten() {
+        let Ok(mon_entries) = std::fs::read_dir(version_entry.path()) else {
+            continue;
+        };
+        for mon_entry in mon_entries.flatten() {
+            let path = mon_entry.path();
+            let Ok(metadata) = std::fs::metadata(&path) else {
+                continue;
+            };
+            if !metadata.is_file() {
+                continue;
+            }
+            let Ok(modified) = metadata.modified() else {
+                continue;
+            };
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let s = String::from_utf8_lossy(&bytes);
+            for part in s.split(|c: char| c == '\0' || c.is_whitespace()) {
+                let trimmed = part.trim();
+                if trimmed.starts_with('/') && std::path::Path::new(trimmed).exists() {
+                    let replace = match &newest {
+                        Some((time, record, _)) => (modified, &path) > (*time, record),
+                        None => true,
+                    };
+                    if replace {
+                        newest = Some((modified, path, trimmed.to_string()));
                     }
+                    break;
                 }
             }
         }
     }
-    None
+    newest.map(|(_, _, wallpaper)| wallpaper)
 }
 
 #[cfg(test)]
@@ -1357,6 +1382,92 @@ mod tests {
         assert_eq!(profile.overall.dominant_tint[0], 0.0);
         assert!((profile.overall.dominant_tint[1] - 1.0).abs() < 1e-3);
         assert_eq!(profile.overall.dominant_tint[2], 0.0);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn write_awww_record(record: &std::path::Path, image: &std::path::Path, seconds: u64) {
+        use std::time::{Duration, UNIX_EPOCH};
+        std::fs::write(record, format!("Lanczos3\0{}\0", image.display())).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(record)
+            .unwrap()
+            .set_times(
+                std::fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(seconds)),
+            )
+            .unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_awww_cache_prefers_newest_valid_record() {
+        let dir = make_test_dir("awww_mtime");
+        let root = dir.0.join("awww");
+        std::fs::create_dir_all(root.join("0.12.1")).unwrap();
+        std::fs::create_dir_all(root.join("0.12.2")).unwrap();
+
+        // Make the fixture deterministic regardless of filesystem iteration
+        // order: explicitly mark the first enumerated version's record older.
+        let versions: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        let older_image = dir.0.join("older.png");
+        let newer_image = dir.0.join("newer.png");
+        std::fs::write(&older_image, b"fixture").unwrap();
+        std::fs::write(&newer_image, b"fixture").unwrap();
+        write_awww_record(&versions[0].join("eDP-1"), &older_image, 100);
+        write_awww_record(&versions[1].join("DP-1"), &newer_image, 200);
+        assert_eq!(
+            dirs_cache_awww_at(&root),
+            Some(newer_image.to_string_lossy().into_owned())
+        );
+
+        // A newer malformed or missing target must not shadow a valid record.
+        write_awww_record(&versions[1].join("HDMI-1"), &dir.0.join("missing.png"), 300);
+        assert_eq!(
+            dirs_cache_awww_at(&root),
+            Some(newer_image.to_string_lossy().into_owned())
+        );
+
+        // A real update in the earlier version is now the latest record.
+        write_awww_record(&versions[0].join("eDP-1"), &older_image, 400);
+        assert_eq!(
+            dirs_cache_awww_at(&root),
+            Some(older_image.to_string_lossy().into_owned())
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_awww_cache_equal_mtimes_choose_stable_record() {
+        let dir = make_test_dir("awww_tie");
+        let root = dir.0.join("awww");
+        let version = root.join("0.12.2");
+        std::fs::create_dir_all(&version).unwrap();
+        let image_a = dir.0.join("alpha.png");
+        let image_z = dir.0.join("zulu.png");
+        std::fs::write(&image_a, b"fixture").unwrap();
+        std::fs::write(&image_z, b"fixture").unwrap();
+        write_awww_record(&version.join("A"), &image_a, 100);
+        write_awww_record(&version.join("Z"), &image_z, 100);
+        for _ in 0..5 {
+            assert_eq!(
+                dirs_cache_awww_at(&root),
+                Some(image_z.to_string_lossy().into_owned())
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_awww_cache_no_valid_record_returns_none() {
+        let dir = make_test_dir("awww_empty");
+        let root = dir.0.join("awww");
+        let version = root.join("0.12.2");
+        std::fs::create_dir_all(&version).unwrap();
+        write_awww_record(&version.join("DP-1"), &dir.0.join("missing.png"), 100);
+        assert_eq!(dirs_cache_awww_at(&root), None);
     }
 
     #[test]
