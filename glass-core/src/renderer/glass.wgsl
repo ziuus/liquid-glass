@@ -1928,32 +1928,33 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let eff_grad = normalize(grad_2d + water_grad_bend);
     let refract_dir = eff_grad;
 
-    // Snell's law through a curved quarter-circle glass bevel: lines bend sharply
-    // only along the outer lip (like macOS 26 Control Center) while keeping text calm.
+    // Snell's law through a thick quarter-torus bevel: lines wrap cleanly around
+    // small capsules (like macOS 26 Dock & Music bar) while keeping large card centers calm.
     let ior = max(select(1.5, params.ior, params.ior >= 1.0), 1.0);
-    let u = clamp(1.0 - depth / min(bezel * 2.8, panel_limit), 0.0, 0.999);
+    let bevel_span = min(max(bezel * 2.9, min(half_size.x, half_size.y) * 0.34), max(min(half_size.x, half_size.y) * 0.65, 1.0));
+    let u = clamp(1.0 - depth / bevel_span, 0.0, 0.999);
     let snell_bend = asin(u) - asin(u / ior);
     let edge_bend = tan(snell_bend) / tan(asin(0.999) - asin(0.999 / 1.5));
     let lens_profile = select(
-        mix(edge_bend, pow(u, 2.2), 0.35),
+        mix(edge_bend, pow(u, 2.0), 0.38),
         1.0 - smoothstep(0.0, CLOCK_STROKE_RADIUS, depth),
         is_liquid_text,
     );
 
-    let thickness = select(20.0, params.refraction_strength, params.refraction_strength >= 1.0);
+    let thickness = select(22.0, params.refraction_strength, params.refraction_strength >= 1.0);
 
     // Continuous interior liquid dome magnification (active in Liquid Glass mode style_mode >= 1.5)
     var dome_disp_px = vec2<f32>(0.0);
     if style_mode >= 1.5 {
         let dome_norm = local_px / half_size;
         let r_sq = clamp(dot(dome_norm, dome_norm), 0.0, 1.0);
-        // Subtle thick-slab curvature without distorting readable UI labels.
-        let dome_curve = mix(0.018, 0.036, clamp((bezel - 10.0) / 26.0, 0.0, 1.0));
-        let dome_weight = smoothstep(0.0, bezel * 1.4, depth);
-        dome_disp_px = -dome_norm * (1.0 - r_sq * 0.45) * (min(half_size.x, half_size.y) * dome_curve) * dome_weight;
+        // Thick convex lens curvature while keeping UI labels sharp.
+        let dome_curve = mix(0.024, 0.050, clamp((bezel - 10.0) / 26.0, 0.0, 1.0));
+        let dome_weight = smoothstep(0.0, bevel_span * 0.75, depth);
+        dome_disp_px = -dome_norm * (1.0 - r_sq * 0.42) * (min(half_size.x, half_size.y) * dome_curve) * dome_weight;
     }
 
-    let bend = select(thickness * 1.85, min(thickness * 0.42, 11.0), is_liquid_text);
+    let bend = select(thickness * 2.45, min(thickness * 0.42, 11.0), is_liquid_text);
     // Launcher selection (27.25) travels with the CPU spring. Its lens
     // displaces only the backdrop, leaving overlay text and icons sharp.
     // params.deformation carries signed normalized velocity (-1..1).
@@ -2011,9 +2012,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Smooth 7-tap spectral Cauchy dispersion along the refractive bevel rim;
     // interior pixels without dispersion take a single texture tap.
-    let rim_factor = smoothstep(bezel * 1.45, 0.0, depth);
+    let rim_factor = smoothstep(bezel * 1.65, 0.0, depth);
     let disp_mask = max(rim_factor, row_rim);
-    let disp = clamp(select(0.14, params.dispersion, params.dispersion >= 0.01) + water_edge_caustic * 0.06 + row_rim * (0.06 + 0.10 * row_speed), 0.10, 0.28) * disp_mask;
+    let disp = clamp(select(0.18, params.dispersion, params.dispersion >= 0.01) + water_edge_caustic * 0.08 + row_rim * (0.06 + 0.10 * row_speed), 0.14, 0.32) * disp_mask;
     var sharp_col = vec3<f32>(0.0);
     if disp <= 0.001 {
         let raw_uv = uv + off_uv;
@@ -2204,24 +2205,25 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let reflection = 0.03 + 0.64 * key_lobe + 0.26 * bounce_lobe + 0.14 * corner;
         // Razor-thin optical Fresnel lip (zero white shadow/haze band on dark panels).
         let dark_clarity = mix(0.76, 0.88, bright);
-        let crest = lip_entry * (1.0 - smoothstep(0.55, 1.45, depth)) * 0.24;
+        let crest = lip_entry * (1.0 - smoothstep(0.55, 1.85, depth)) * 0.28;
         let crest_rgb = vec3<f32>(
-            lip_entry * (1.0 - smoothstep(0.55, 1.65, depth)) * 0.24,
+            lip_entry * (1.0 - smoothstep(0.55, 2.05, depth)) * 0.28,
             crest,
-            lip_entry * (1.0 - smoothstep(0.55, 1.25, depth)) * 0.24,
+            lip_entry * (1.0 - smoothstep(0.55, 1.65, depth)) * 0.28,
         );
-        // Barely-there optical lip roll (tight 3.2px falloff, zero chalky inner fog).
-        let shoulder = lip_entry * (1.0 - smoothstep(0.5, 3.2, depth)) * 0.024 * (0.20 + 0.80 * key_lobe + 0.20 * bounce_lobe);
-        // Soft return shadow right beside the bright rim on pale/bright backdrops only.
-        let pale = smoothstep(0.55, 0.90, luma);
-        let inset = smoothstep(0.9, 2.4, depth) * (1.0 - smoothstep(2.4, 6.0, depth));
-        let shade = inset * (0.010 + 0.026 * shadow_facing + 0.044 * pale) * top_flush;
+        // Barely-there optical lip roll (tight 3.0px falloff, zero chalky inner fog).
+        let shoulder = lip_entry * (1.0 - smoothstep(0.5, 3.0, depth)) * 0.022 * (0.20 + 0.80 * key_lobe + 0.20 * bounce_lobe);
+        // True Total Internal Reflection (TIR) meniscus trough immediately inside the bright lip:
+        // stays bright on the overhead-lit upper arc, deepens on shaded curves (macOS 26 Dock feel).
+        let pale = smoothstep(0.50, 0.90, luma);
+        let tir_groove = smoothstep(1.6, 2.8, depth) * (1.0 - smoothstep(2.8, 6.0, depth));
+        let shade = tir_groove * (0.025 + 0.145 * shadow_facing + 0.045 * pale) * top_flush;
         // Subtle backdrop-hued internal light guide along the curved bezel.
-        let rim_zone = pow(u, 2.4) * top_flush;
-        let internal_guide = col * (0.06 * rim_zone * (0.25 + 0.75 * bounce_lobe + 0.35 * key_lobe));
+        let rim_zone = pow(u, 2.2) * top_flush;
+        let internal_guide = col * (0.09 * rim_zone * (0.25 + 0.75 * bounce_lobe + 0.45 * key_lobe));
         let shine = (crest_rgb + vec3<f32>(shoulder)) * (reflection * params.specular_strength * dark_clarity);
         let highlight = (shine + vec3<f32>(water_edge_caustic * 0.16 + water_glint * 0.22)) * top_flush;
-        // Ultra-clear glass body transmission (no milky veil, no darkening overlay).
+        // Ultra-clear glass body transmission (no milky veil, richer chroma along the lens rim).
         let slab_h = sqrt(max(0.0, 1.0 - (1.0 - t) * (1.0 - t)));
         let slab = clamp(bezel / 36.0, 0.0, 1.0) * (1.0 - 0.6 * effective_light);
         let transmit = exp(-vec3<f32>(0.025, 0.018, 0.012) * slab_h * slab);
@@ -2231,7 +2233,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let room = 0.26;
         let rolled = knee + room * (1.0 - exp(-max(lit_l - knee, 0.0) / room));
         let tone = select(1.0, rolled / max(lit_l, 0.001), lit_l > knee);
-        let toned = max(mix(vec3<f32>(lit_l), lit, 1.15) * tone, vec3<f32>(0.0));
+        let bevel_sat = 1.15 + 0.16 * rim_zone;
+        let toned = max(mix(vec3<f32>(lit_l), lit, bevel_sat) * tone, vec3<f32>(0.0));
         let body_color = mix(toned, lit, effective_light);
         // Adapt Fresnel rim hue and intensity to the exact pixel color directly behind each edge:
         // dark forest -> subtle sage sheen, autumn -> warm champagne-gold, sky -> crisp ice-white.
