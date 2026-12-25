@@ -238,38 +238,44 @@ fn droplet_height(p: vec2<f32>, b: vec2<f32>, r: f32, z_radius: f32, cur_px: vec
     return h_bevel;
 }
 
-// ── Apple VisionOS / macOS 16-tap Golden-Angle Optical Diffusion Blur ──
+// ── Smooth Phased-Ring Gaussian Diffusion Blur (zero diamond lattice, zero noise) ──
+fn sample_bg_mirror(raw_uv: vec2<f32>) -> vec3<f32> {
+    let mx = select(raw_uv.x, -raw_uv.x, raw_uv.x < 0.0);
+    let my = select(raw_uv.y, -raw_uv.y, raw_uv.y < 0.0);
+    let sample_uv = clamp(
+        vec2<f32>(select(mx, 2.0 - mx, mx > 1.0), select(my, 2.0 - my, my > 1.0)),
+        vec2<f32>(0.001),
+        vec2<f32>(0.999),
+    );
+    return textureSampleLevel(background_texture, background_sampler, sample_uv, 0.0).rgb;
+}
+
+fn sample_frost_ring(uv: vec2<f32>, rad_uv: vec2<f32>, r: f32, count: f32, phase: f32) -> vec4<f32> {
+    let w = exp(-r * r * 2.6);
+    let step = 6.2831853 / count;
+    let r_uv = rad_uv * r;
+    var acc = vec3<f32>(0.0);
+    for (var i = 0.0; i < count; i += 1.0) {
+        let theta = phase + i * step;
+        acc += sample_bg_mirror(uv + vec2<f32>(cos(theta), sin(theta)) * r_uv);
+    }
+    return vec4<f32>(acc * w, count * w);
+}
+
 fn sample_frost_blur(uv: vec2<f32>, radius: f32) -> vec3<f32> {
-    let center_rgb = textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb;
+    let center_rgb = sample_bg_mirror(uv);
     if radius <= 0.5 {
         return center_rgb;
     }
     let rad_uv = radius / params.surface_size;
-    let golden_angle = 2.39996323;
-
-    var col = center_rgb * 0.06;
-    var total_w = 0.06;
-
-    for (var i = 0.0; i < 16.0; i += 1.0) {
-        let t = (i + 0.5) / 16.0;
-        let r = sqrt(t);
-        let theta = i * golden_angle;
-        let offset = vec2<f32>(r * cos(theta), r * sin(theta)) * rad_uv;
-        let raw_uv = uv + offset;
-        let mx = select(raw_uv.x, -raw_uv.x, raw_uv.x < 0.0);
-        let my = select(raw_uv.y, -raw_uv.y, raw_uv.y < 0.0);
-        let sample_uv = clamp(
-            vec2<f32>(select(mx, 2.0 - mx, mx > 1.0), select(my, 2.0 - my, my > 1.0)),
-            vec2<f32>(0.001),
-            vec2<f32>(0.999),
-        );
-        let s = textureSampleLevel(background_texture, background_sampler, sample_uv, 0.0).rgb;
-        let w = exp(-r * r * 2.2);
-        col += s * w;
-        total_w += w;
-    }
-
-    return col / total_w;
+    // 4 phased concentric Gaussian rings (6 + 12 + 18 + 24 = 60 smooth taps)
+    // eliminates the discrete golden-angle lattice / diamond grid on crisp foliage.
+    var sum = vec4<f32>(center_rgb, 1.0);
+    sum += sample_frost_ring(uv, rad_uv, 0.24, 6.0, 0.0);
+    sum += sample_frost_ring(uv, rad_uv, 0.48, 12.0, 0.2617994);
+    sum += sample_frost_ring(uv, rad_uv, 0.73, 18.0, 0.1745329);
+    sum += sample_frost_ring(uv, rad_uv, 0.98, 24.0, 0.1308997);
+    return sum.rgb / sum.w;
 }
 
 // ── Struct for Clean Minimalist Element Appearance ──
@@ -2113,10 +2119,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             // Keep the outer curved bevel razor-sharp and wet while smoothly diffusing
             // the interior for calm readability across text-bearing cards and the dock.
             let body = smoothstep(0.0, 0.95, t);
-            let frost_r = min(14.0, max(panel_limit, 6.0));
+            let frost_r = min(10.0, max(panel_limit, 6.0));
             let frost = sample_frost_blur(uv + off_uv, frost_r);
-            let base_mix = select(0.24, 0.68, sheet > 0.0);
-            let frost_mix = clamp(max(sheet * body * 0.68, body * base_mix) + row_mask * 0.16 * body, 0.0, 0.76);
+            let base_mix = select(0.24, 0.64, sheet > 0.0);
+            let frost_mix = clamp(max(sheet * body * 0.64, body * base_mix) + row_mask * 0.14 * body, 0.0, 0.72);
             col = mix(sharp_col, frost, frost_mix);
         }
     } else if style_mode >= 0.5 {
