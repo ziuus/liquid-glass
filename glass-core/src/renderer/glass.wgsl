@@ -2411,7 +2411,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // On a transparent desktop surface the compositor blends encoded pixels.
     // Applying coverage before the hardware sRGB conversion creates white fringes.
     let opacity = fin_a * aa;
-    if params.premul_srgb > 0.5 && opacity < 1.0 && (params.padding == 40.25 || is_dockable) {
+    if params.premul_srgb > 0.5 && opacity < 1.0 && (params.padding == 40.25 || is_dockable || params.padding == 27.25) {
         let rgb = clamp(fin, vec3<f32>(0.0), vec3<f32>(1.0));
         let encoded = select(rgb * 12.92, 1.055 * pow(rgb, vec3<f32>(1.0 / 2.4)) - 0.055,
             rgb > vec3<f32>(0.0031308));
