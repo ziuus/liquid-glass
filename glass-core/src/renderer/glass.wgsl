@@ -1928,29 +1928,32 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let eff_grad = normalize(grad_2d + water_grad_bend);
     let refract_dir = eff_grad;
 
-    // Snell's law through a wider circular bevel so background horizons bend cleanly
-    // across the curved rim (macOS 26 Liquid Glass lens feel).
+    // Snell's law through a curved quarter-circle glass bevel: lines bend sharply
+    // only along the outer lip (like macOS 26 Control Center) while keeping text calm.
     let ior = max(select(1.5, params.ior, params.ior >= 1.0), 1.0);
-    let u = clamp(1.0 - depth / min(bezel * 2.6, panel_limit), 0.0, 0.999);
+    let u = clamp(1.0 - depth / min(bezel * 2.8, panel_limit), 0.0, 0.999);
     let snell_bend = asin(u) - asin(u / ior);
     let edge_bend = tan(snell_bend) / tan(asin(0.999) - asin(0.999 / 1.5));
-    let lens_profile = select(edge_bend,
-        1.0 - smoothstep(0.0, CLOCK_STROKE_RADIUS, depth), is_liquid_text);
+    let lens_profile = select(
+        mix(edge_bend, pow(u, 2.2), 0.35),
+        1.0 - smoothstep(0.0, CLOCK_STROKE_RADIUS, depth),
+        is_liquid_text,
+    );
 
-    let thickness = select(18.0, params.refraction_strength, params.refraction_strength >= 1.0);
+    let thickness = select(20.0, params.refraction_strength, params.refraction_strength >= 1.0);
 
     // Continuous interior liquid dome magnification (active in Liquid Glass mode style_mode >= 1.5)
     var dome_disp_px = vec2<f32>(0.0);
     if style_mode >= 1.5 {
         let dome_norm = local_px / half_size;
         let r_sq = clamp(dot(dome_norm, dome_norm), 0.0, 1.0);
-        // Deeper bezels read as thicker curved slabs with gentle interior magnification.
-        let dome_curve = mix(0.022, 0.044, clamp((bezel - 10.0) / 26.0, 0.0, 1.0));
+        // Subtle thick-slab curvature without distorting readable UI labels.
+        let dome_curve = mix(0.018, 0.036, clamp((bezel - 10.0) / 26.0, 0.0, 1.0));
         let dome_weight = smoothstep(0.0, bezel * 1.4, depth);
         dome_disp_px = -dome_norm * (1.0 - r_sq * 0.45) * (min(half_size.x, half_size.y) * dome_curve) * dome_weight;
     }
 
-    let bend = select(thickness * 1.65, min(thickness * 0.42, 11.0), is_liquid_text);
+    let bend = select(thickness * 1.85, min(thickness * 0.42, 11.0), is_liquid_text);
     // Launcher selection (27.25) travels with the CPU spring. Its lens
     // displaces only the backdrop, leaving overlay text and icons sharp.
     // params.deformation carries signed normalized velocity (-1..1).
@@ -2187,47 +2190,50 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let rim_mult = clamp(effective_rim_boost, 0.7, 1.25);
         base_surface = mix(transmission, vec3<f32>(1.0), clamp(spec * rim_mult, 0.0, 0.62));
     } else if style_mode >= 1.5 {
-        // Feathered directional Fresnel sheen & broad curved shoulder (no harsh 1px wireframe stroke).
+        // Pure physical borosilicate glass (ZERO color overlay, ZERO milky wash):
+        // Over dark wallpapers, Fresnel specular reflections pop sharper along the curved
+        // top-left key arc and opposite lower-right bounce arc, while the interior transmits
+        // pure refracted wallpaper light.
         let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
         let bright = smoothstep(0.08, 0.82, luma);
-        let lip_entry = smoothstep(0.0, 0.95, depth);
-        let key_lobe = pow(light_facing, 1.8);
-        let bounce_lobe = pow(shadow_facing, 2.4);
-        let reflection = 0.76 * key_lobe + 0.40 * bounce_lobe;
-        let crest = lip_entry * (1.0 - smoothstep(0.95, 3.2, depth)) * 0.34;
-        let inset = smoothstep(0.8, 3.0, depth) * (1.0 - smoothstep(3.0, 9.0, depth));
-        let pale = smoothstep(0.60, 0.92, luma);
-        let shade = inset * (0.010 + 0.036 * shadow_facing + 0.048 * pale) * top_flush;
-        let shoulder = lip_entry * (1.0 - smoothstep(0.8, 12.0, depth)) * 0.14 * (0.35 + 0.65 * key_lobe);
-        let crest_rgb = vec3<f32>(
-            lip_entry * (1.0 - smoothstep(0.95, 3.5, depth)) * 0.34,
-            crest,
-            lip_entry * (1.0 - smoothstep(0.95, 2.9, depth)) * 0.34,
-        );
-        let shine = (crest_rgb + vec3<f32>(shoulder)) * (reflection * params.specular_strength * mix(0.68, 0.98, bright));
-        // Subtle inner corner caustic opposite the key light (feathered, never a box border).
+        let lip_entry = smoothstep(0.0, 0.75, depth);
+        let key_lobe = pow(light_facing, 2.0);
+        let bounce_lobe = pow(shadow_facing, 2.2);
+        // Curved corners catch both overhead light and ground bounce even on pitch-dark bark.
         let corner = clamp(2.0 * abs(eff_grad.x * eff_grad.y), 0.0, 1.0);
-        let inner_band = vec3<f32>(1.0) - smoothstep(vec3<f32>(0.0), vec3<f32>(1.8),
-            abs(vec3<f32>(depth) - vec3<f32>(3.4, 4.0, 4.6)));
-        let secondary = inner_band * bounce_lobe * (0.10 * corner) * params.specular_strength;
-        let highlight = (shine + secondary
-            + vec3<f32>(water_edge_caustic * 0.24 + water_glint * 0.32)) * top_flush;
-        // Thick clear glass transmission with Beer-Lambert optical tint & top face sheen.
+        let reflection = 0.20 + 0.82 * key_lobe + 0.56 * bounce_lobe + 0.22 * corner;
+        // Crisp narrow Fresnel rim (brighter against dark backgrounds, never washed out).
+        let dark_clarity = mix(1.06, 0.84, bright);
+        let crest = lip_entry * (1.0 - smoothstep(0.65, 2.35, depth)) * 0.44;
+        let crest_rgb = vec3<f32>(
+            lip_entry * (1.0 - smoothstep(0.65, 2.65, depth)) * 0.44,
+            crest,
+            lip_entry * (1.0 - smoothstep(0.65, 2.15, depth)) * 0.44,
+        );
+        // Broad glossy shoulder just inside the curved lip (gives physical thickness).
+        let shoulder = lip_entry * (1.0 - smoothstep(0.8, 10.5, depth)) * 0.11 * (0.25 + 0.75 * key_lobe + 0.35 * bounce_lobe);
+        // Soft return shadow right beside the bright rim on pale/bright backdrops only.
+        let pale = smoothstep(0.55, 0.90, luma);
+        let inset = smoothstep(0.9, 2.8, depth) * (1.0 - smoothstep(2.8, 8.5, depth));
+        let shade = inset * (0.012 + 0.032 * shadow_facing + 0.052 * pale) * top_flush;
+        // Subtle optical light-guide energy along the curved bezel using the backdrop's own hue.
+        let rim_zone = pow(u, 1.8) * top_flush;
+        let internal_guide = col * (0.26 * rim_zone * (0.3 + 0.7 * bounce_lobe + 0.4 * key_lobe));
+        let shine = (crest_rgb + vec3<f32>(shoulder)) * (reflection * params.specular_strength * dark_clarity);
+        let highlight = (shine + vec3<f32>(water_edge_caustic * 0.24 + water_glint * 0.32)) * top_flush;
+        // Ultra-clear glass body transmission (no milky veil, no darkening overlay).
         let slab_h = sqrt(max(0.0, 1.0 - (1.0 - t) * (1.0 - t)));
         let slab = clamp(bezel / 36.0, 0.0, 1.0) * (1.0 - 0.6 * effective_light);
-        let transmit = exp(-vec3<f32>(0.065, 0.038, 0.025) * slab_h * slab);
-        let lit = col * transmit;
+        let transmit = exp(-vec3<f32>(0.025, 0.018, 0.012) * slab_h * slab);
+        let lit = col * transmit + internal_guide;
         let lit_l = dot(lit, vec3<f32>(0.2126, 0.7152, 0.0722));
         let knee = 0.34;
         let room = 0.26;
         let rolled = knee + room * (1.0 - exp(-max(lit_l - knee, 0.0) / room));
         let tone = select(1.0, rolled / max(lit_l, 0.001), lit_l > knee);
         let toned = max(mix(vec3<f32>(lit_l), lit, 1.15) * tone, vec3<f32>(0.0));
-        let face_sheen = clamp(0.5 - local_px.y / max(half_size.y * 2.0, 1.0), 0.0, 1.0);
-        let glass_lift = mix(vec3<f32>(0.003 * face_sheen), vec3<f32>(0.003), effective_light);
-        let body_color = mix(toned, lit, effective_light) + glass_lift * (1.0 - smoothstep(0.6, 1.0, lit_l));
-        let selected = body_color;
-        base_surface = mix(selected * (1.0 - max(shade, row_inset)), vec3<f32>(1.0),
+        let body_color = mix(toned, lit, effective_light);
+        base_surface = mix(body_color * (1.0 - max(shade, row_inset)), vec3<f32>(1.0),
             clamp((highlight + vec3<f32>(row_glint)) * effective_rim_boost, vec3<f32>(0.0), vec3<f32>(1.0)));
     } else if effective_light > 0.5 {
         // ── LIGHT / WHITE BACKDROP: CRYSTALLINE SPECULAR GLINT + SHADOW-SIDE OPTICAL GROUNDING ──
