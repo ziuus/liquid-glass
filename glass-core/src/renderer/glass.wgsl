@@ -1748,11 +1748,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let r = sqrt(max(dot(to_pix, to_pix), 1e-6));
             let dir_pix = to_pix / r;
             let u_h = clamp(1.0 - r / 170.0, 0.0, 1.0);
-            let hover_swell = u_h * u_h * (3.0 - 2.0 * u_h);
+            let hover_swell = u_h * u_h * (3.0 - 2.0 * u_h) * params._pad.y;
             let vel_px = params.pointer_vel * params.surface_size;
             let drift = vel_px / sqrt(324.0 + dot(vel_px, vel_px));
             let trail = to_pix + drift * 36.0;
-            let wake = 1.0 - smoothstep(0.0, 130.0, length(trail));
+            let wake = (1.0 - smoothstep(0.0, 130.0, length(trail))) * params._pad.y;
             if hover_swell > 0.001 || wake > 0.001 {
                 hover_active = true;
                 let pull = hover_swell * 3.8 * (1.0 - exp(-r / 28.0));
@@ -1791,7 +1791,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 hover_active,
             );
             let distance = (128.0 - caster.r * 255.0) / 8.0 - expand_px;
-            let shadow = 0.16 * (1.0 - smoothstep(-3.0, 9.0, distance));
+            let under = dot(textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+            let shadow = 0.14 * mix(0.2, 1.0, smoothstep(0.02, 0.35, under)) * (1.0 - smoothstep(-3.0, 9.0, distance));
             return vec4<f32>(0.0, 0.0, 0.0, shadow);
         }
 
@@ -1864,7 +1865,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             if shadow_facing > 0.02 {
                 let shadow_norm = clamp(sdf / shadow_radius, 0.0, 1.0);
                 let falloff = exp(-3.0 * shadow_norm) * (1.0 - smoothstep(0.5, 1.0, shadow_norm));
-                let shadow_strength = mix(0.12, 0.16, is_light);
+                // A shadow only reads as real where there is light for it to block.
+                let under = dot(textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+                let shadow_strength = mix(0.12, 0.16, is_light) * mix(0.2, 1.0, smoothstep(0.02, 0.35, under));
                 let shadow_alpha = falloff * shadow_strength * pow(shadow_facing, 1.6) * top_flush;
                 if shadow_alpha > 0.002 {
                     return vec4<f32>(0.0, 0.0, 0.0, shadow_alpha);
@@ -1908,9 +1911,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let velocity = params.pointer_vel * params.surface_size;
         let drift = velocity / sqrt(324.0 + dot(velocity, velocity));
         let trail = to_pix + drift * 36.0;
-        let wake = 1.0 - smoothstep(0.0, select(135.0, 105.0, is_liquid_text), length(trail));
+        let wake = (1.0 - smoothstep(0.0, select(135.0, 105.0, is_liquid_text), length(trail))) * params._pad.y;
         let u = clamp(1.0 - r / 155.0, 0.0, 1.0);
-        let falloff = u * u * (3.0 - 2.0 * u);
+        let falloff = u * u * (3.0 - 2.0 * u) * params._pad.y;
         water_hover_falloff = falloff;
 
         let edge_band = 1.0 - smoothstep(0.0, 4.0, depth);
@@ -1993,7 +1996,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let off_px = (refract_dir * (bend * lens_profile) + dome_disp_px + water_disp_px + row_offset) * top_flush;
     let off_uv = off_px / params.surface_size;
 
-    let debug_mode = params._pad.y;
+    let debug_mode = 0.0;
     if debug_mode > 0.5 {
         if debug_mode > 1.5 {
             // debug_mode = 2.0: Surface normal view (chromatic rotation around corners)
@@ -2272,7 +2275,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let dark_spec = (spec_line * spec_scale + water_caustic) * digit_spec_boost * effective_rim_boost;
         let dark_rim = smoothstep(1.5, 0.0, depth) * (rim_lit * light_facing + rim_shd * pow(shadow_facing, 2.2)) * top_flush * effective_rim_boost;
         let sheen_grad = clamp(0.5 - local_px.y / max(half_size.y * 2.0, 1.0), 0.0, 1.0);
-        let panel_col = select(col * 0.86, col, is_liquid_text);
+        let under_l = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let roll = select(1.0, (0.26 + 0.22 * (under_l - 0.26)) / max(under_l, 0.001), under_l > 0.26);
+        let lift = vec3<f32>(0.006 * (1.0 - smoothstep(0.0, 0.08, under_l)));
+        let panel_col = select(col * 0.9 * roll + lift, col, is_liquid_text);
         let glass_sheen = select(vec3<f32>(0.022 * sheen_grad + 0.010), vec3<f32>(0.0), is_liquid_text);
 
         // Crystalline 3D liquid glass transmission:

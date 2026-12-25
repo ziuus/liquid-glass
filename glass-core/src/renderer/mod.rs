@@ -82,6 +82,21 @@ pub struct GlassRenderer {
     pointer_pos: [f32; 2],
     last_pointer_pos: Option<([f32; 2], Instant)>,
     pointer_vel: [f32; 2],
+    /// Eases the liquid hover in and out so it never snaps off at an edge.
+    hover_strength: f32,
+    hover_hold: Option<(usize, [f32; 2])>,
+    hover_tick: Instant,
+}
+
+/// Quick to rise, slower to let go, like surface tension releasing.
+fn ease_hover(strength: f32, hovering: bool, dt: f32) -> f32 {
+    let (target, rate) = if hovering { (1.0, 16.0) } else { (0.0, 6.0) };
+    let next = strength + (target - strength) * (1.0 - (-rate * dt).exp());
+    match hovering {
+        true if next > 0.995 => 1.0,
+        false if next < 0.01 => 0.0,
+        _ => next,
+    }
 }
 
 impl GlassRenderer {
@@ -417,6 +432,9 @@ impl GlassRenderer {
             pointer_pos: [-10.0, -10.0],
             last_pointer_pos: None,
             pointer_vel: [0.0, 0.0],
+            hover_strength: 0.0,
+            hover_hold: None,
+            hover_tick: Instant::now(),
         })
     }
 
@@ -441,11 +459,14 @@ impl GlassRenderer {
         let [vx, vy] = self.pointer_vel;
         let speed =
             (vx * self.surface_config.width as f32).hypot(vy * self.surface_config.height as f32);
-        !self.power_save
-            && speed > 0.08
-            && self
-                .last_pointer_pos
-                .is_some_and(|(_, at)| at.elapsed().as_secs_f32() < 0.15)
+        let easing = self.hover_strength > 0.0
+            && (self.hover_strength < 1.0 || self.last_pointer_pos.is_none());
+        !self.power_save && easing
+            || !self.power_save
+                && speed > 0.08
+                && self
+                    .last_pointer_pos
+                    .is_some_and(|(_, at)| at.elapsed().as_secs_f32() < 0.15)
     }
 
     pub fn device(&self) -> &wgpu::Device {
@@ -535,6 +556,25 @@ impl GlassRenderer {
         };
         self.last_pointer_pos = active_ptr.map(|pos| (pos, now));
 
+        // A renderer that slept with a resting pointer must not jump on its next frame.
+        let dt = now
+            .duration_since(self.hover_tick)
+            .as_secs_f32()
+            .min(1.0 / 30.0);
+        self.hover_tick = now;
+        if let Some(pos) = active_ptr {
+            let index = surfaces
+                .iter()
+                .position(|g| has_pointer(g.pointer_pos))
+                .unwrap_or(usize::MAX);
+            self.hover_hold = Some((index, pos));
+        }
+        self.hover_strength = ease_hover(self.hover_strength, active_ptr.is_some(), dt);
+        if self.power_save || self.hover_strength == 0.0 {
+            self.hover_hold = None;
+        }
+        let fading = active_ptr.is_none();
+
         let alignment =
             self.device.limits().min_uniform_buffer_offset_alignment as wgpu::BufferAddress;
         let padded_size = (std::mem::size_of::<GlassUniforms>() as wgpu::BufferAddress + alignment
@@ -545,7 +585,7 @@ impl GlassRenderer {
         uniform_data.clear();
         uniform_data.reserve(surfaces.len() * padded_size as usize);
 
-        for glass in surfaces {
+        for (surface_index, glass) in surfaces.iter().enumerate() {
             let params = glass
                 .custom_params
                 .unwrap_or_else(|| glass.material.default_params());
@@ -584,10 +624,15 @@ impl GlassRenderer {
                     0.0
                 },
                 corner_radius,
-                pointer_pos: if has_pointer(glass.pointer_pos) {
-                    glass.pointer_pos
-                } else {
-                    self.pointer_pos
+                // While fading, keep the effect where the pointer last was.
+                pointer_pos: match self.hover_hold {
+                    Some((index, held))
+                        if fading && (index == surface_index || index == usize::MAX) =>
+                    {
+                        held
+                    }
+                    _ if has_pointer(glass.pointer_pos) => glass.pointer_pos,
+                    _ => self.pointer_pos,
                 },
                 surface_size: [
                     self.surface_config.width as f32,
@@ -595,7 +640,7 @@ impl GlassRenderer {
                 ],
                 is_light: params.tint[3].max(0.0),
                 padding: glass.element_type,
-                _pad: [glass.style_mode, 0.0],
+                _pad: [glass.style_mode, self.hover_strength],
                 contrast_mode: glass.contrast_mode,
                 rim_boost: if glass.rim_boost != 0.0 {
                     glass.rim_boost
@@ -1155,5 +1200,21 @@ mod motion_tests {
         assert!(filtered_velocity(velocity, 0.0, 0.1).abs() < velocity.abs() * 0.06);
         assert_eq!(filtered_velocity(velocity, 0.12, 1.0), 0.0);
         assert_eq!(filtered_velocity(velocity, 0.12, 0.0), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod hover_tests {
+    use super::ease_hover;
+
+    #[test]
+    fn hover_releases_gradually_and_settles() {
+        let mut s = 1.0;
+        s = ease_hover(s, false, 1.0 / 60.0);
+        assert!(s > 0.85 && s < 1.0);
+        for _ in 0..120 {
+            s = ease_hover(s, false, 1.0 / 60.0);
+        }
+        assert_eq!(s, 0.0);
     }
 }
