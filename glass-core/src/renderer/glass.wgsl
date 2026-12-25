@@ -2116,14 +2116,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             );
             col = mix(lens, frosted_txt, text_mix);
         } else {
-            // Keep the outer curved bevel razor-sharp and wet while smoothly diffusing
-            // the interior for calm readability across text-bearing cards and the dock.
-            let body = smoothstep(0.0, 0.95, t);
-            let frost_r = min(10.0, max(panel_limit, 6.0));
-            let frost = sample_frost_blur(uv + off_uv, frost_r);
-            let base_mix = select(0.24, 0.64, sheet > 0.0);
-            let frost_mix = clamp(max(sheet * body * 0.64, body * base_mix) + row_mask * 0.14 * body, 0.0, 0.72);
-            col = mix(sharp_col, frost, frost_mix);
+            // Pure Liquid Glass (style_mode >= 1.5): zero frost haze, zero frozen blur!
+            // 100% razor-sharp refracted optical glass with Snell bevel warp, prism dispersion,
+            // and adaptive TIR meniscus. Use style_mode = 1.0 for frosted glassmorphism.
+            col = sharp_col;
         }
     } else if style_mode >= 0.5 {
         // ── 1.0: LUXURIOUS TRUE-COLOR FROSTED GLASSMORPHISM ──
