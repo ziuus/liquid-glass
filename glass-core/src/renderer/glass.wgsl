@@ -1928,32 +1928,29 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let eff_grad = normalize(grad_2d + water_grad_bend);
     let refract_dir = eff_grad;
 
-    // Snell's law through a circular bezel. `u` is 1 at the lip and 0 on the flat face,
-    // so sin(incidence) = u and sin(refraction) = u / ior. The optical bevel is wider
-    // than the lighting bezel so the bend stays visible. Normalised by the bend at the
-    // lip for ior 1.5, so `thickness` remains the peak offset in px at that index.
+    // Snell's law through a wider circular bevel so background horizons bend cleanly
+    // across the curved rim (macOS 26 Liquid Glass lens feel).
     let ior = max(select(1.5, params.ior, params.ior >= 1.0), 1.0);
-    let u = clamp(1.0 - depth / min(bezel * 2.2, panel_limit), 0.0, 0.999);
+    let u = clamp(1.0 - depth / min(bezel * 2.6, panel_limit), 0.0, 0.999);
     let snell_bend = asin(u) - asin(u / ior);
     let edge_bend = tan(snell_bend) / tan(asin(0.999) - asin(0.999 / 1.5));
     let lens_profile = select(edge_bend,
         1.0 - smoothstep(0.0, CLOCK_STROKE_RADIUS, depth), is_liquid_text);
 
-    let thickness = select(15.0, params.refraction_strength, params.refraction_strength >= 1.0);
+    let thickness = select(18.0, params.refraction_strength, params.refraction_strength >= 1.0);
 
     // Continuous interior liquid dome magnification (active in Liquid Glass mode style_mode >= 1.5)
     var dome_disp_px = vec2<f32>(0.0);
     if style_mode >= 1.5 {
         let dome_norm = local_px / half_size;
         let r_sq = clamp(dot(dome_norm, dome_norm), 0.0, 1.0);
-        // Deeper bezels read as thicker slabs and magnify slightly more.
-        let dome_curve = mix(0.010, 0.020, clamp((bezel - 10.0) / 26.0, 0.0, 1.0));
+        // Deeper bezels read as thicker curved slabs with gentle interior magnification.
+        let dome_curve = mix(0.022, 0.044, clamp((bezel - 10.0) / 26.0, 0.0, 1.0));
         let dome_weight = smoothstep(0.0, bezel * 1.4, depth);
-        // Optical lens magnification: gentle ray deflection preserving wallpaper aesthetics
         dome_disp_px = -dome_norm * (1.0 - r_sq * 0.45) * (min(half_size.x, half_size.y) * dome_curve) * dome_weight;
     }
 
-    let bend = select(thickness * 1.22, min(thickness * 0.46, 13.0), is_liquid_text);
+    let bend = select(thickness * 1.65, min(thickness * 0.42, 11.0), is_liquid_text);
     // Launcher selection (27.25) travels with the CPU spring. Its lens
     // displaces only the backdrop, leaving overlay text and icons sharp.
     // params.deformation carries signed normalized velocity (-1..1).
@@ -2011,9 +2008,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Smooth 7-tap spectral Cauchy dispersion along the refractive bevel rim;
     // interior pixels without dispersion take a single texture tap.
-    let rim_factor = smoothstep(bezel * 1.2, 0.0, depth);
+    let rim_factor = smoothstep(bezel * 1.45, 0.0, depth);
     let disp_mask = max(rim_factor, row_rim);
-    let disp = clamp(select(0.12, params.dispersion, params.dispersion >= 0.01) + water_edge_caustic * 0.05 + row_rim * (0.05 + 0.09 * row_speed), 0.08, 0.24) * disp_mask;
+    let disp = clamp(select(0.14, params.dispersion, params.dispersion >= 0.01) + water_edge_caustic * 0.06 + row_rim * (0.06 + 0.10 * row_speed), 0.10, 0.28) * disp_mask;
     var sharp_col = vec3<f32>(0.0);
     if disp <= 0.001 {
         let raw_uv = uv + off_uv;
@@ -2094,28 +2091,28 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             // Power-save fast path: 1-tap clear transmission, zero blur/dispersion overhead.
             col = textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb;
         } else if is_liquid_text {
-            let radius = clamp(params.blur_radius * 0.4, 4.0, 18.0);
-            let frosted_txt = sample_frost_blur(uv + off_uv, radius);
-            let text_mix = mix(0.03, 0.16, smoothstep(0.0, 8.0, depth));
-            // Each stroke is a rounded rod of glass: the backdrop bends hard near the
-            // walls, splits slightly into colour, and stays clear through the middle.
-            let wall = pow(1.0 - smoothstep(0.0, 9.0, depth), 1.6);
-            let bend = -grad_2d * wall * 12.0 / params.surface_size;
+            // Solid, airy macOS Tahoe frosted glass numerals: smooth interior diffusion
+            // with only a subtle refractive edge (never hollow or noisy).
+            let radius = clamp(params.blur_radius * 0.65, 8.0, 22.0);
+            let frosted_txt = sample_frost_blur(uv + off_uv * 0.6, radius);
+            let text_mix = mix(0.45, 0.78, smoothstep(0.0, 6.0, depth));
+            let wall = pow(1.0 - smoothstep(0.0, 6.0, depth), 1.8);
+            let bend = -grad_2d * wall * 5.0 / params.surface_size;
             let edge = vec2<f32>(0.001);
             let lens = vec3<f32>(
-                textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 1.12, edge, 1.0 - edge), 0.0).r,
+                textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 1.06, edge, 1.0 - edge), 0.0).r,
                 textureSampleLevel(background_texture, background_sampler, clamp(uv + bend, edge, 1.0 - edge), 0.0).g,
-                textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 0.88, edge, 1.0 - edge), 0.0).b,
+                textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 0.94, edge, 1.0 - edge), 0.0).b,
             );
             col = mix(lens, frosted_txt, text_mix);
         } else {
-            // Consistent high-quality Apple Liquid Glass optical frost on text-bearing sheets;
-            // the outer refractive bevel rim stays razor-sharp while the interior softly
-            // diffuses background noise without switching clarity mid-animation.
-            let body = smoothstep(0.0, 0.85, t);
-            let frost_r = min(8.0, max(panel_limit, 4.0));
+            // Keep the outer curved bevel razor-sharp and wet while smoothly diffusing
+            // the interior for calm readability across text-bearing cards and the dock.
+            let body = smoothstep(0.0, 0.95, t);
+            let frost_r = min(14.0, max(panel_limit, 6.0));
             let frost = sample_frost_blur(uv + off_uv, frost_r);
-            let frost_mix = clamp(sheet * body * 0.62 + row_mask * 0.18 * body, 0.0, 0.72);
+            let base_mix = select(0.24, 0.68, sheet > 0.0);
+            let frost_mix = clamp(max(sheet * body * 0.68, body * base_mix) + row_mask * 0.16 * body, 0.0, 0.76);
             col = mix(sharp_col, frost, frost_mix);
         }
     } else if style_mode >= 0.5 {
@@ -2170,81 +2167,65 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             base_surface = vec3<f32>(0.0, 0.0, 0.0) + vec3<f32>(edge_rim);
         }
     } else if style_mode >= 1.5 && is_liquid_text {
-        // Use the undistorted backdrop for contrast so a bright refracted
-        // stripe cannot flip the lighting halfway through a numeral.
-        let ambient = sample_frost_blur(uv, 14.0);
+        // macOS Tahoe-inspired solid-translucent frosted glass numerals:
+        // uniform luminous fill letting background hues bleed softly through,
+        // with a whisper of directional sheen instead of a neon tube outline.
+        let ambient = sample_frost_blur(uv, 18.0);
         let luminance = dot(ambient, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let transition = select(0.22, 0.045, params.contrast_mode == 1.0);
-        let daylight = smoothstep(threshold - transition, threshold + transition, luminance);
-        let shoulder = smoothstep(0.2, 1.8, depth) * (1.0 - smoothstep(1.8, 6.5, depth));
-        // A milky body keeps the digits readable on any wallpaper while the refracted
-        // backdrop still shows through: pale glass normally, smoked glass on very
-        // bright areas.
-        let pale_sky = smoothstep(0.42, 0.66, luminance);
+        let pale_sky = smoothstep(0.50, 0.78, luminance);
         let grey = vec3<f32>(dot(col, vec3<f32>(0.2126, 0.7152, 0.0722)));
-        let rich = max(mix(grey, col, 1.25), vec3<f32>(0.0));
-        // Clear through the middle, light gathering towards the walls: a solid rod of
-        // glass, not a flat grey fill.
-        let wall = 1.0 - smoothstep(0.5, 7.5, depth);
-        let gather = 0.15 + 0.34 * wall * wall + 0.14 * wall * (light_facing + 0.6 * shadow_facing);
-        let lit_rod = rich * (1.0 + 0.45 * (1.0 - luminance));
-        let milk = mix(lit_rod, vec3<f32>(0.95, 0.97, 1.0), clamp(gather, 0.0, 0.75));
-        let smoke = rich * (0.66 - 0.28 * wall) + vec3<f32>(0.015, 0.018, 0.028);
-        let transmission = mix(milk, smoke, pale_sky);
-        // Two crisp reflections: the key light upper-left, its bounce lower-right.
-        let lip = 1.0 - smoothstep(0.3, 1.7, depth);
-        let spec = lip * (0.36 + 0.75 * pow(light_facing, 3.0) + 0.55 * pow(shadow_facing, 5.0))
-            + shoulder * (pow(light_facing, 6.0) * 0.30 + pow(shadow_facing, 3.0) * 0.16);
-        base_surface = mix(transmission, vec3<f32>(1.0),
-            clamp(spec * max(effective_rim_boost, 0.8), 0.0, 1.0));
+        let rich = max(mix(grey, col, 1.18), vec3<f32>(0.0));
+        let sheen_y = clamp(0.55 - local_px.y / max(half_size.y * 2.0, 1.0), 0.0, 1.0);
+        let light_glass = mix(rich * (1.06 + 0.30 * (1.0 - luminance)), vec3<f32>(0.93, 0.96, 1.0), 0.54 + 0.10 * sheen_y);
+        let smoked_glass = mix(rich * 0.62, vec3<f32>(0.16, 0.20, 0.26), 0.28);
+        let transmission = mix(light_glass, smoked_glass, pale_sky);
+        // Subtle feathered catchlight along upper-left & soft bounce lower-right (no tube border).
+        let lip = 1.0 - smoothstep(0.25, 1.8, depth);
+        let shoulder = smoothstep(0.2, 2.0, depth) * (1.0 - smoothstep(2.0, 8.0, depth));
+        let spec = lip * (0.06 + 0.32 * pow(light_facing, 2.2) + 0.16 * pow(shadow_facing, 3.0))
+            + shoulder * (0.09 * pow(light_facing, 2.4) + 0.04 * pow(shadow_facing, 2.2));
+        let rim_mult = clamp(effective_rim_boost, 0.7, 1.25);
+        base_surface = mix(transmission, vec3<f32>(1.0), clamp(spec * rim_mult, 0.0, 0.62));
     } else if style_mode >= 1.5 {
-        // A narrow reflection and a wider inset shadow separate the lens
-        // from both pale and dark backdrops without outlining the entire panel.
+        // Feathered directional Fresnel sheen & broad curved shoulder (no harsh 1px wireframe stroke).
         let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
         let bright = smoothstep(0.08, 0.82, luma);
-        // Keep the specular lip slightly inside the AA edge so dark backgrounds
-        // never pick up a sharp wireframe halo or pinched end caps.
-        let lip_entry = smoothstep(0.0, 0.85, depth);
-        let reflection = 0.74 * glint_power + 0.34 * pow(shadow_facing, 2.8);
-        let crest = lip_entry * (1.0 - smoothstep(0.85, 2.5, depth)) * 0.56;
-        let inset = smoothstep(0.6, 2.2, depth) * (1.0 - smoothstep(2.2, 6.0, depth));
-        // Pale, low-detail surfaces need a dark return beside the glint.
+        let lip_entry = smoothstep(0.0, 0.95, depth);
+        let key_lobe = pow(light_facing, 1.8);
+        let bounce_lobe = pow(shadow_facing, 2.4);
+        let reflection = 0.76 * key_lobe + 0.40 * bounce_lobe;
+        let crest = lip_entry * (1.0 - smoothstep(0.95, 3.2, depth)) * 0.34;
+        let inset = smoothstep(0.8, 3.0, depth) * (1.0 - smoothstep(3.0, 9.0, depth));
         let pale = smoothstep(0.60, 0.92, luma);
-        let shade = inset * (0.012 + 0.052 * shadow_facing + 0.055 * pale) * top_flush;
-        let shoulder = lip_entry * (1.0 - smoothstep(0.5, 7.5, depth)) * 0.12;
-        // Primary reflection: red reaches slightly deeper than blue, leaving a thin spectral edge.
+        let shade = inset * (0.010 + 0.036 * shadow_facing + 0.048 * pale) * top_flush;
+        let shoulder = lip_entry * (1.0 - smoothstep(0.8, 12.0, depth)) * 0.14 * (0.35 + 0.65 * key_lobe);
         let crest_rgb = vec3<f32>(
-            lip_entry * (1.0 - smoothstep(0.85, 2.75, depth)) * 0.56,
+            lip_entry * (1.0 - smoothstep(0.95, 3.5, depth)) * 0.34,
             crest,
-            lip_entry * (1.0 - smoothstep(0.85, 2.25, depth)) * 0.56,
+            lip_entry * (1.0 - smoothstep(0.95, 2.9, depth)) * 0.34,
         );
-        let shine = (crest_rgb + vec3<f32>(shoulder)) * (reflection * params.specular_strength * mix(0.62, 0.96, bright));
-        // Secondary (internal) reflection: an inner line opposite the key light,
-        // strongest around curved corners. An analytic approximation, not ray tracing.
+        let shine = (crest_rgb + vec3<f32>(shoulder)) * (reflection * params.specular_strength * mix(0.68, 0.98, bright));
+        // Subtle inner corner caustic opposite the key light (feathered, never a box border).
         let corner = clamp(2.0 * abs(eff_grad.x * eff_grad.y), 0.0, 1.0);
-        let inner_band = vec3<f32>(1.0) - smoothstep(vec3<f32>(0.0), vec3<f32>(1.1),
-            abs(vec3<f32>(depth) - vec3<f32>(2.7, 3.2, 3.7)));
-        let secondary = inner_band * pow(shadow_facing, 2.0) * (0.14 * corner)
-            * params.specular_strength;
+        let inner_band = vec3<f32>(1.0) - smoothstep(vec3<f32>(0.0), vec3<f32>(1.8),
+            abs(vec3<f32>(depth) - vec3<f32>(3.4, 4.0, 4.6)));
+        let secondary = inner_band * bounce_lobe * (0.10 * corner) * params.specular_strength;
         let highlight = (shine + secondary
-            + vec3<f32>(water_edge_caustic * 0.24 + water_glint * 0.3)) * top_flush;
-        // Pure liquid glass transmission with Beer-Lambert optical thickness (zero white veil).
-        // Selected launcher rows stay purely optical via Snell offset and rim glint.
+            + vec3<f32>(water_edge_caustic * 0.24 + water_glint * 0.32)) * top_flush;
+        // Thick clear glass transmission with Beer-Lambert optical tint & top face sheen.
         let slab_h = sqrt(max(0.0, 1.0 - (1.0 - t) * (1.0 - t)));
         let slab = clamp(bezel / 36.0, 0.0, 1.0) * (1.0 - 0.6 * effective_light);
-        let transmit = exp(-vec3<f32>(0.075, 0.045, 0.030) * slab_h * slab);
-        // Gentle tone curve: most of the backdrop passes through untouched and only the
-        // brightest areas roll off. It acts on the whole pane, so nothing gets a halo, and
-        // gradients and detail behind the glass survive.
+        let transmit = exp(-vec3<f32>(0.065, 0.038, 0.025) * slab_h * slab);
         let lit = col * transmit;
         let lit_l = dot(lit, vec3<f32>(0.2126, 0.7152, 0.0722));
         let knee = 0.34;
         let room = 0.26;
         let rolled = knee + room * (1.0 - exp(-max(lit_l - knee, 0.0) / room));
         let tone = select(1.0, rolled / max(lit_l, 0.001), lit_l > knee);
-        // Keep the wallpaper's own hue, a touch richer, with no colour cast.
         let toned = max(mix(vec3<f32>(lit_l), lit, 1.15) * tone, vec3<f32>(0.0));
-        let body_color = mix(toned, lit, effective_light);
+        let face_sheen = clamp(0.5 - local_px.y / max(half_size.y * 2.0, 1.0), 0.0, 1.0);
+        let glass_lift = mix(vec3<f32>(0.003 * face_sheen), vec3<f32>(0.003), effective_light);
+        let body_color = mix(toned, lit, effective_light) + glass_lift * (1.0 - smoothstep(0.6, 1.0, lit_l));
         let selected = body_color;
         base_surface = mix(selected * (1.0 - max(shade, row_inset)), vec3<f32>(1.0),
             clamp((highlight + vec3<f32>(row_glint)) * effective_rim_boost, vec3<f32>(0.0), vec3<f32>(1.0)));
