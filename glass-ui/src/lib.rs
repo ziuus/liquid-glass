@@ -414,14 +414,21 @@ pub struct GlassTextInput {
     pub shape: Shape,
     pub max_length: Option<usize>,
     /// Assumed glyph advance used for caret hit-testing and placement.
-    /// Set this to match the font/size your app renders with.
+    /// Set this in the same coordinate space as bounds, matching your rendered font.
     pub char_width: f32,
-    /// Horizontal inset between the field edge and the text origin.
+    /// Horizontal inset in the same coordinate units as bounds.
     pub pad_x: f32,
 }
 
 impl GlassTextInput {
     pub fn new(x: f32, y: f32, w: f32, h: f32, placeholder: &str) -> Self {
+        // Normalized bounds need normalized text metrics. Retain the original
+        // pixel defaults for callers using pixel-space input geometry.
+        let (char_width, pad_x) = if w > 0.0 && w <= 1.0 && h > 0.0 && h <= 1.0 {
+            (h * 0.225, (h * 0.4).min(w * 0.25))
+        } else {
+            (9.0, 16.0)
+        };
         Self {
             bounds: [x, y, w, h],
             text: String::new(),
@@ -437,8 +444,8 @@ impl GlassTextInput {
             hover_spring: Spring::with_params(0.0, SpringParams::smooth()),
             shape: Shape::RoundedRectangle { radius: 14.0 },
             max_length: None,
-            char_width: 9.0,
-            pad_x: 16.0,
+            char_width,
+            pad_x,
         }
     }
 
@@ -459,8 +466,34 @@ impl GlassTextInput {
         self
     }
 
+    fn valid_bounds(&self) -> bool {
+        self.bounds.iter().all(|v| v.is_finite()) && self.bounds[2] > 0.0 && self.bounds[3] > 0.0
+    }
+
+    fn normalized_bounds(&self) -> bool {
+        self.valid_bounds() && self.bounds[2] <= 1.0 && self.bounds[3] <= 1.0
+    }
+
+    fn content_bounds(&self) -> Option<(f32, f32)> {
+        if !self.valid_bounds()
+            || !self.char_width.is_finite()
+            || self.char_width <= 0.0
+            || !self.pad_x.is_finite()
+            || self.pad_x < 0.0
+        {
+            return None;
+        }
+        let pad = self.pad_x.min(self.bounds[2] * 0.5);
+        let left = self.bounds[0] + pad;
+        let right = self.bounds[0] + self.bounds[2] - pad;
+        (left < right).then_some((left, right))
+    }
+
     pub fn contains(&self, px: f32, py: f32) -> bool {
-        px >= self.bounds[0]
+        self.valid_bounds()
+            && px.is_finite()
+            && py.is_finite()
+            && px >= self.bounds[0]
             && px <= self.bounds[0] + self.bounds[2]
             && py >= self.bounds[1]
             && py <= self.bounds[1] + self.bounds[3]
@@ -475,9 +508,16 @@ impl GlassTextInput {
     }
 
     fn hit_test_char_index(&self, px: f32) -> usize {
-        let rel_x = (px - self.bounds[0] - self.pad_x).max(0.0);
+        let len = self.text.chars().count();
+        let Some((left, _)) = self.content_bounds() else {
+            return self.cursor_pos.min(len);
+        };
+        if !px.is_finite() {
+            return self.cursor_pos.min(len);
+        }
+        let rel_x = (px - left).max(0.0);
         let target_idx = (rel_x / self.char_width).round() as usize;
-        target_idx.min(self.text.chars().count())
+        target_idx.min(len)
     }
 
     fn reset_cursor_blink(&mut self) {
@@ -742,6 +782,9 @@ impl GlassTextInput {
     }
 
     pub fn to_surfaces(&self) -> Vec<GlassSurface> {
+        if !self.valid_bounds() {
+            return Vec::new();
+        }
         let f = self.focus_spring.value.clamp(0.0, 1.0);
         let h = self.hover_spring.value.clamp(0.0, 1.0);
 
@@ -778,14 +821,19 @@ impl GlassTextInput {
         // 2. Focused accent meniscus rim / glow if active
         if f > 0.01 {
             let accent = accent_rgb();
+            let rim_pad = if self.normalized_bounds() {
+                self.bounds[3] * 0.025
+            } else {
+                1.0
+            };
             let rim = GlassSurface::new()
                 .material(Material::LiquidGlass)
                 .shape(self.shape)
                 .bounds(
-                    self.bounds[0] - 1.0,
-                    self.bounds[1] - 1.0,
-                    self.bounds[2] + 2.0,
-                    self.bounds[3] + 2.0,
+                    self.bounds[0] - rim_pad,
+                    self.bounds[1] - rim_pad,
+                    self.bounds[2] + rim_pad * 2.0,
+                    self.bounds[3] + rim_pad * 2.0,
                 )
                 .blur(8.0)
                 .refraction(0.70)
@@ -794,41 +842,51 @@ impl GlassTextInput {
             surfaces.push(rim);
         }
 
-        // 3. Selection highlight pill when focused and text is selected
+        // 3. Selection highlight clipped to the available text field.
         if self.is_focused
             && let Some((sel_start, sel_end)) = self.selection_range()
+            && let Some((content_left, content_right)) = self.content_bounds()
         {
             let accent = accent_rgb();
-            let content_left = self.bounds[0] + self.pad_x;
-            let content_right = (self.bounds[0] + self.bounds[2] - self.pad_x).max(content_left);
             let sel_x = (content_left + sel_start as f32 * self.char_width).min(content_right);
-            let raw_w = (sel_end - sel_start) as f32 * self.char_width;
-            let sel_w = raw_w.min(content_right - sel_x).max(2.0);
-            let sel_h = self.bounds[3] * 0.62;
-            let sel_y = self.bounds[1] + (self.bounds[3] - sel_h) * 0.5;
-
-            let highlight = GlassSurface::new()
-                .material(Material::Acrylic)
-                .shape(Shape::RoundedRectangle { radius: 4.0 })
-                .bounds(sel_x, sel_y, sel_w, sel_h)
-                .blur(4.0)
-                .refraction(0.20)
-                .specular(0.30)
-                .tint(accent[0], accent[1], accent[2], 0.28);
-            surfaces.push(highlight);
+            let sel_end_x = (content_left + sel_end as f32 * self.char_width).min(content_right);
+            let sel_w = sel_end_x - sel_x;
+            if sel_w > 0.0 {
+                let sel_h = self.bounds[3] * 0.62;
+                let sel_y = self.bounds[1] + (self.bounds[3] - sel_h) * 0.5;
+                let highlight = GlassSurface::new()
+                    .material(Material::Acrylic)
+                    .shape(Shape::RoundedRectangle { radius: 4.0 })
+                    .bounds(sel_x, sel_y, sel_w, sel_h)
+                    .blur(4.0)
+                    .refraction(0.20)
+                    .specular(0.30)
+                    .tint(accent[0], accent[1], accent[2], 0.28);
+                surfaces.push(highlight);
+            }
         }
 
-        // 4. Blinking cursor indicator bar when focused and visible
-        if self.is_focused && self.cursor_visible {
+        // 4. Blinking cursor in the same coordinate space as the field.
+        if self.is_focused
+            && self.cursor_visible
+            && let Some((content_left, content_right)) = self.content_bounds()
+        {
             let accent = accent_rgb();
-            let cursor_x = self.bounds[0] + self.pad_x + self.cursor_pos as f32 * self.char_width;
+            let nominal_width = if self.normalized_bounds() {
+                self.bounds[3] * 0.05
+            } else {
+                2.0
+            };
+            let cursor_w = nominal_width.min(content_right - content_left);
+            let cursor_x = (content_left + self.cursor_pos as f32 * self.char_width)
+                .min(content_right - cursor_w);
             let cursor_h = self.bounds[3] * 0.55;
             let cursor_y = self.bounds[1] + (self.bounds[3] - cursor_h) * 0.5;
 
             let cursor = GlassSurface::new()
                 .material(Material::LiquidGlass)
                 .shape(Shape::Capsule)
-                .bounds(cursor_x, cursor_y, 2.0, cursor_h)
+                .bounds(cursor_x, cursor_y, cursor_w, cursor_h)
                 .refraction(0.80)
                 .specular(1.0)
                 .tint(accent[0], accent[1], accent[2], 0.90);
@@ -1247,20 +1305,18 @@ impl GlassWidget {
                 handled = true;
             }
         }
-        let mut focused = None;
-        for (i, input) in self.inputs.iter_mut().enumerate() {
-            if input.on_pointer_down(px, py) {
-                handled = true;
-                focused = Some(i);
-            }
+        let focused = self.inputs.iter().rposition(|input| input.contains(px, py));
+        self.set_focused_input(focused);
+        if let Some(index) = focused {
+            handled |= self.inputs[index].on_pointer_down(px, py);
         }
-        self.focused_input = focused;
         (handled, menu_action)
     }
 
     /// Move keyboard focus to `inputs[index]`, clearing all other inputs.
     /// Pass `None` to unfocus everything.
     pub fn set_focused_input(&mut self, index: Option<usize>) {
+        let index = index.filter(|&i| i < self.inputs.len());
         for (i, input) in self.inputs.iter_mut().enumerate() {
             input.set_focused(Some(i) == index);
         }
@@ -1270,10 +1326,11 @@ impl GlassWidget {
     /// Insert text (typing, paste, IME commit) into the focused input.
     /// Returns `true` if an input was focused.
     pub fn input_text(&mut self, text: &str) -> bool {
-        if let Some(i) = self.focused_input {
-            self.inputs[i].insert_text(text);
+        if let Some(input) = self.focused_input.and_then(|i| self.inputs.get_mut(i)) {
+            input.insert_text(text);
             true
         } else {
+            self.focused_input = None;
             false
         }
     }
@@ -1285,7 +1342,10 @@ impl GlassWidget {
         let Some(i) = self.focused_input else {
             return false;
         };
-        let input = &mut self.inputs[i];
+        let Some(input) = self.inputs.get_mut(i) else {
+            self.focused_input = None;
+            return false;
+        };
         match key {
             "backspace" => input.delete_backward(),
             "delete" => input.delete_forward(),
@@ -1318,6 +1378,9 @@ impl GlassWidget {
         }
         for sl in &mut self.sliders {
             sl.on_pointer_up();
+        }
+        for input in &mut self.inputs {
+            input.on_pointer_up();
         }
         clicked_button
     }
@@ -1589,6 +1652,126 @@ mod tests {
         assert_eq!(input.selected_text(), "He");
         input.select_end();
         assert_eq!(input.selected_text(), "Hello");
+    }
+
+    #[test]
+    fn normalized_text_input_caret_and_selection_stay_in_field() {
+        let mut input = GlassTextInput::new(0.1, 0.2, 0.7, 0.08, "Search");
+        input.insert_text("Liquid");
+        let left = input.bounds[0] + input.pad_x;
+        let y = 0.24;
+        let start = left + 2.0 * input.char_width;
+        let end = left + 4.0 * input.char_width;
+
+        assert!(input.on_pointer_down(start, y));
+        assert_eq!(input.cursor_pos, 2);
+        input.on_pointer_move(end, y);
+        input.on_pointer_up();
+        assert_eq!(input.selected_text(), "qu");
+        for _ in 0..10 {
+            input.update(0.016);
+        }
+        input.cursor_visible = true;
+        let surfaces = input.to_surfaces();
+        assert_eq!(surfaces.len(), 4);
+        let rim = &surfaces[1];
+        assert!(rim.bounds[0] >= 0.0 && rim.bounds[1] >= 0.0);
+        assert!(rim.bounds[2] < 1.0 && rim.bounds[3] < 1.0);
+
+        let right = input.bounds[0] + input.bounds[2];
+        for surface in &surfaces[2..] {
+            let [x, y, w, h] = surface.bounds;
+            assert!(x >= input.bounds[0] && y >= input.bounds[1]);
+            assert!(w > 0.0 && h > 0.0 && x + w <= right + 0.00001);
+            assert!(y + h <= input.bounds[1] + input.bounds[3] + 0.00001);
+        }
+    }
+
+    #[test]
+    fn widget_pointer_release_stops_text_selection_before_typing() {
+        let mut widget = GlassWidget::new();
+        let input = GlassTextInput::new(0.1, 0.2, 0.7, 0.08, "Search");
+        widget.add_input(input.with_text("Liquid"));
+        let left = widget.inputs[0].bounds[0] + widget.inputs[0].pad_x;
+        let advance = widget.inputs[0].char_width;
+        let y = 0.24;
+
+        assert!(widget.on_pointer_down(left + 2.0 * advance, y));
+        widget.on_pointer_move(left + 4.0 * advance, y);
+        assert_eq!(widget.on_pointer_up(left + 4.0 * advance, y), None);
+        assert!(!widget.inputs[0].is_selecting);
+
+        widget.on_pointer_move(left + 6.0 * advance, y);
+        assert_eq!(widget.inputs[0].selected_text(), "qu");
+        assert!(widget.input_text("X"));
+        assert_eq!(widget.inputs[0].text, "LiXid");
+    }
+
+    #[test]
+    fn widget_click_release_preserves_caret_when_pointer_moves() {
+        let mut widget = GlassWidget::new();
+        let input = GlassTextInput::new(10.0, 10.0, 200.0, 40.0, "Search");
+        widget.add_input(input.with_text("Liquid"));
+        let input = &widget.inputs[0];
+        assert_eq!(input.char_width, 9.0);
+        assert_eq!(input.pad_x, 16.0);
+        let x = input.bounds[0] + input.pad_x + 2.0 * input.char_width;
+        assert!(widget.on_pointer_down(x, 25.0));
+        assert_eq!(widget.on_pointer_up(x, 25.0), None);
+        widget.on_pointer_move(90.0, 25.0);
+        assert_eq!(widget.inputs[0].cursor_pos, 2);
+        assert_eq!(widget.inputs[0].selection_range(), None);
+        assert!(widget.input_text("X"));
+        assert_eq!(widget.inputs[0].text, "LiXquid");
+    }
+
+    #[test]
+    fn normalized_long_text_caret_and_highlight_are_clipped() {
+        let mut input = GlassTextInput::new(0.2, 0.2, 0.12, 0.08, "Search");
+        input.insert_text("synthetic long input that extends outside the visible field");
+        input.set_focused(true);
+        input.select_all();
+        for _ in 0..10 {
+            input.update(0.016);
+        }
+        input.cursor_visible = true;
+        let surfaces = input.to_surfaces();
+        assert_eq!(surfaces.len(), 4);
+        let max_x = input.bounds[0] + input.bounds[2];
+        for surface in &surfaces[2..] {
+            assert!(surface.bounds[2] > 0.0);
+            assert!(surface.bounds[0] + surface.bounds[2] <= max_x + 0.00001);
+        }
+    }
+
+    #[test]
+    fn stale_or_invalid_widget_focus_does_not_panic() {
+        let mut widget = GlassWidget::new();
+        widget.add_input(GlassTextInput::new(0.0, 0.0, 1.0, 0.1, "Search"));
+        widget.set_focused_input(Some(99));
+        assert_eq!(widget.focused_input, None);
+        assert!(!widget.input_text("ignore"));
+        widget.set_focused_input(Some(0));
+        widget.inputs.clear();
+        assert!(!widget.input_text("ignore"));
+        assert_eq!(widget.focused_input, None);
+        widget.focused_input = Some(99);
+        assert!(!widget.input_key("left"));
+        assert_eq!(widget.focused_input, None);
+    }
+
+    #[test]
+    fn overlapping_text_inputs_only_leave_topmost_focused() {
+        let mut widget = GlassWidget::new();
+        let first = GlassTextInput::new(0.1, 0.2, 0.7, 0.08, "First");
+        widget.add_input(first.with_text("Underneath"));
+        widget.add_input(GlassTextInput::new(0.1, 0.2, 0.7, 0.08, "Second"));
+        assert!(widget.on_pointer_down(0.2, 0.24));
+        assert_eq!(widget.on_pointer_up(0.2, 0.24), None);
+        assert!(!widget.inputs[0].is_focused);
+        assert_eq!(widget.inputs[0].cursor_pos, "Underneath".len());
+        assert!(widget.inputs[1].is_focused);
+        assert_eq!(widget.focused_input, Some(1));
     }
 
     #[test]
