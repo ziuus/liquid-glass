@@ -1305,14 +1305,11 @@ impl GlassWidget {
                 handled = true;
             }
         }
-        let mut focused = None;
-        for (i, input) in self.inputs.iter_mut().enumerate() {
-            if input.on_pointer_down(px, py) {
-                handled = true;
-                focused = Some(i);
-            }
-        }
+        let focused = self.inputs.iter().rposition(|input| input.contains(px, py));
         self.set_focused_input(focused);
+        if let Some(index) = focused {
+            handled |= self.inputs[index].on_pointer_down(px, py);
+        }
         (handled, menu_action)
     }
 
@@ -1659,8 +1656,8 @@ mod tests {
 
     #[test]
     fn normalized_text_input_caret_and_selection_stay_in_field() {
-        let mut input = GlassTextInput::new(0.1, 0.2, 0.7, 0.08, "Search")
-            .with_text("Liquid");
+        let mut input = GlassTextInput::new(0.1, 0.2, 0.7, 0.08, "Search");
+        input.insert_text("Liquid");
         let left = input.bounds[0] + input.pad_x;
         let y = 0.24;
         let start = left + 2.0 * input.char_width;
@@ -1693,9 +1690,8 @@ mod tests {
     #[test]
     fn widget_pointer_release_stops_text_selection_before_typing() {
         let mut widget = GlassWidget::new();
-        widget.add_input(
-            GlassTextInput::new(0.1, 0.2, 0.7, 0.08, "Search").with_text("Liquid"),
-        );
+        let input = GlassTextInput::new(0.1, 0.2, 0.7, 0.08, "Search");
+        widget.add_input(input.with_text("Liquid"));
         let left = widget.inputs[0].bounds[0] + widget.inputs[0].pad_x;
         let advance = widget.inputs[0].char_width;
         let y = 0.24;
@@ -1714,9 +1710,8 @@ mod tests {
     #[test]
     fn widget_click_release_preserves_caret_when_pointer_moves() {
         let mut widget = GlassWidget::new();
-        widget.add_input(
-            GlassTextInput::new(10.0, 10.0, 200.0, 40.0, "Search").with_text("Liquid"),
-        );
+        let input = GlassTextInput::new(10.0, 10.0, 200.0, 40.0, "Search");
+        widget.add_input(input.with_text("Liquid"));
         let input = &widget.inputs[0];
         assert_eq!(input.char_width, 9.0);
         assert_eq!(input.pad_x, 16.0);
@@ -1732,8 +1727,8 @@ mod tests {
 
     #[test]
     fn normalized_long_text_caret_and_highlight_are_clipped() {
-        let mut input = GlassTextInput::new(0.2, 0.2, 0.12, 0.08, "Search")
-            .with_text("synthetic long input that extends outside the visible field");
+        let mut input = GlassTextInput::new(0.2, 0.2, 0.12, 0.08, "Search");
+        input.insert_text("synthetic long input that extends outside the visible field");
         input.set_focused(true);
         input.select_all();
         for _ in 0..10 {
@@ -1768,11 +1763,13 @@ mod tests {
     #[test]
     fn overlapping_text_inputs_only_leave_topmost_focused() {
         let mut widget = GlassWidget::new();
-        widget.add_input(GlassTextInput::new(0.1, 0.2, 0.7, 0.08, "First"));
+        let first = GlassTextInput::new(0.1, 0.2, 0.7, 0.08, "First");
+        widget.add_input(first.with_text("Underneath"));
         widget.add_input(GlassTextInput::new(0.1, 0.2, 0.7, 0.08, "Second"));
         assert!(widget.on_pointer_down(0.2, 0.24));
         assert_eq!(widget.on_pointer_up(0.2, 0.24), None);
         assert!(!widget.inputs[0].is_focused);
+        assert_eq!(widget.inputs[0].cursor_pos, "Underneath".len());
         assert!(widget.inputs[1].is_focused);
         assert_eq!(widget.focused_input, Some(1));
     }

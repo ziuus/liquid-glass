@@ -142,7 +142,7 @@ let surfaces = slider.to_surfaces();
 
 ### GlassTextInput
 
-Text input uses the same coordinate space for bounds, pointer events, character advance and padding. Normalized bounds use proportional default metrics; set `char_width` and `pad_x` to match your actual rendered font if needed. Always route both pointer press and release through the widget collection.
+For rendering with `GlassRenderer`, use normalized bounds and pointer coordinates. The widget produces the field, selection, and caret surfaces; your app draws the text and placeholder. For a fixed-width font, set `char_width` and `pad_x` to the glyph advance and inset divided by the render width in pixels. The default metrics are an estimate. Route pointer release as well as press and move so selection stops when the button comes up.
 
 ```rust
 use glass_ui::{GlassTextInput, GlassWidget};
@@ -353,7 +353,7 @@ let surfaces = load_from_json(&json)?;
 ## Next Steps
 
 - Flagship desktop shell and media island: [Atlantis](https://github.com/ziuus/atlantis) (separate repository)
-- Headless materials and spring demo: `cargo run --release -p simple-demo`
+- Headless materials and spring demo: `cargo run --locked -p simple-demo`
 - Cross-platform window: `cargo run --release -p simple-window`
 - Render snapshot tests: `cargo test -p glass-core --test test_render_shader`
 - Architecture: [`ARCHITECTURE.md`](../ARCHITECTURE.md)

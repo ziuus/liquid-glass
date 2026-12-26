@@ -124,6 +124,16 @@ renderer.render(&surfaces)?;
 
 ## 🚀 Running Examples
 
+Clone the workspace and run the terminal demo first. Use a current stable Rust toolchain.
+
+```bash
+git clone https://github.com/ziuus/liquid-glass.git
+cd liquid-glass
+cargo run --locked -p simple-demo
+```
+
+The terminal demo doesn't open a window or create a GPU device.
+
 ### 1. Cross-Platform Desktop Window (`winit`)
 Cross-platform desktop playground running on standard WGPU (Linux, macOS, Windows):
 
@@ -135,7 +145,7 @@ cargo run --release -p simple-window
 Demonstrates material presets and spring transitions in the terminal without a compositor or rendering window:
 
 ```bash
-cargo run --release -p simple-demo
+cargo run --locked -p simple-demo
 ```
 
 ### 3. Embedded SDL2 Widget
