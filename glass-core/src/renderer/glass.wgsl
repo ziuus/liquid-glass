@@ -2231,13 +2231,17 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let transmit = exp(-vec3<f32>(0.025, 0.018, 0.012) * slab_h * slab);
         let lit = col * transmit + internal_guide;
         let lit_l = dot(lit, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let knee = 0.34;
-        let room = 0.26;
+        // Adaptive optical highlight roll-off (dark-ink / white-text panels):
+        // dark wallpapers (< 0.14) stay 100% untouched; bright snow/sky compress
+        // smoothly into jewel-toned clear glass so white text always reads cleanly.
+        let is_dock_pill = abs(params.padding - 28.0) < 0.1;
+        let knee = select(0.16, 0.24, is_dock_pill);
+        let room = select(0.14, 0.22, is_dock_pill);
         let rolled = knee + room * (1.0 - exp(-max(lit_l - knee, 0.0) / room));
         let tone = select(1.0, rolled / max(lit_l, 0.001), lit_l > knee);
         let bevel_sat = 1.15 + 0.16 * rim_zone;
-        let toned = max(mix(vec3<f32>(lit_l), lit, bevel_sat) * tone, vec3<f32>(0.0));
-        let body_color = mix(toned, lit, effective_light);
+        let dark_body = max(mix(vec3<f32>(lit_l), lit, bevel_sat) * tone, vec3<f32>(0.0));
+        let body_color = mix(dark_body, lit, effective_light);
         // Adapt Fresnel rim hue and intensity to the exact pixel color directly behind each edge:
         // dark forest -> subtle sage sheen, autumn -> warm champagne-gold, sky -> crisp ice-white.
         let edge_max = max(max(col.r, col.g), max(col.b, 0.001));
