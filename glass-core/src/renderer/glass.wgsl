@@ -2116,18 +2116,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             );
             col = mix(lens, frosted_txt, text_mix);
         } else {
-            // Pure curved Snell bevel + crystal dock/pills; large text-bearing sheets
-            // receive silky true-color interior Gaussian diffusion (zero milky wash,
-            // zero dark overlay) so thin UI labels stay crisp over busy photography.
-            let body = smoothstep(0.0, 0.95, t);
-            let quiet_w = sheet * body;
-            if quiet_w > 0.01 {
-                let frost_r = max(params.blur_radius, 12.0);
-                let quiet = sample_frost_blur(uv + off_uv, frost_r);
-                col = mix(sharp_col, quiet, clamp(quiet_w * 0.85, 0.0, 0.85));
-            } else {
-                col = sharp_col;
-            }
+            // Pure Liquid Glass (style_mode >= 1.5): zero forced blur, zero overlay!
+            // 100% razor-sharp refracted optical glass with Snell bevel warp & prism dispersion.
+            col = sharp_col;
         }
     } else if style_mode >= 0.5 {
         // ── 1.0: LUXURIOUS TRUE-COLOR FROSTED GLASSMORPHISM ──
