@@ -2116,10 +2116,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             );
             col = mix(lens, frosted_txt, text_mix);
         } else {
-            // Pure Liquid Glass (style_mode >= 1.5): zero frost haze, zero frozen blur!
-            // 100% razor-sharp refracted optical glass with Snell bevel warp, prism dispersion,
-            // and adaptive TIR meniscus. Use style_mode = 1.0 for frosted glassmorphism.
-            col = sharp_col;
+            // Pure curved Snell bevel + crystal dock/pills; large text-bearing sheets
+            // receive silky true-color interior Gaussian diffusion (zero milky wash,
+            // zero dark overlay) so thin UI labels stay crisp over busy photography.
+            let body = smoothstep(0.0, 0.95, t);
+            let quiet_w = sheet * body;
+            if quiet_w > 0.01 {
+                let frost_r = max(params.blur_radius, 12.0);
+                let quiet = sample_frost_blur(uv + off_uv, frost_r);
+                col = mix(sharp_col, quiet, clamp(quiet_w * 0.85, 0.0, 0.85));
+            } else {
+                col = sharp_col;
+            }
         }
     } else if style_mode >= 0.5 {
         // ── 1.0: LUXURIOUS TRUE-COLOR FROSTED GLASSMORPHISM ──
@@ -2231,12 +2239,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let transmit = exp(-vec3<f32>(0.025, 0.018, 0.012) * slab_h * slab);
         let lit = col * transmit + internal_guide;
         let lit_l = dot(lit, vec3<f32>(0.2126, 0.7152, 0.0722));
-        // Adaptive optical highlight roll-off (dark-ink / white-text panels):
-        // dark wallpapers (< 0.14) stay 100% untouched; bright snow/sky compress
-        // smoothly into jewel-toned clear glass so white text always reads cleanly.
-        let is_dock_pill = abs(params.padding - 28.0) < 0.1;
-        let knee = select(0.16, 0.24, is_dock_pill);
-        let room = select(0.14, 0.22, is_dock_pill);
+        // Gentle photographic highlight roll-off (preserves true vibrant wallpaper color,
+        // no murky dark overlay). Text readability comes from interior optical diffusion.
+        let knee = 0.34;
+        let room = 0.26;
         let rolled = knee + room * (1.0 - exp(-max(lit_l - knee, 0.0) / room));
         let tone = select(1.0, rolled / max(lit_l, 0.001), lit_l > knee);
         let bevel_sat = 1.15 + 0.16 * rim_zone;
