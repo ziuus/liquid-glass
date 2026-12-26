@@ -2386,21 +2386,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     fin = mix(fin, app.glyph_color, app.glyph_mask);
 
     // Composite dynamic interactive UI vector overlay (premultiplied sRGB -> premultiplied linear)
+    // Pure crisp ink: zero artificial white edge_sheen painted on top of dark text or pills.
     let overlay = sample_overlay_linear(uv);
-    // Seat icons and labels in the glass with a lit upper-left edge.
-    let seated = style_mode >= 1.5 && !is_liquid_text;
-    var edge_sheen = 0.0;
-    if seated {
-        let ov_dims = vec2<i32>(textureDimensions(overlay_texture, 0));
-        let ov_at = vec2<i32>(uv * params.surface_size);
-        if overlay.a > 0.01 {
-            let lit_at = clamp(ov_at + vec2<i32>(vec2<f32>(round(light_vec_2d.x), round(light_vec_2d.y))), vec2<i32>(0), ov_dims - vec2<i32>(1));
-            let lit_a = textureLoad(overlay_texture, lit_at, 0).a;
-            edge_sheen = max(overlay.a - lit_a, 0.0) * 0.22;
-        }
-    }
     fin = fin * (1.0 - overlay.a) + overlay.rgb;
-    fin = mix(fin, vec3<f32>(1.0), edge_sheen);
 
     var fin_a = 1.0;
     if params.padding >= 24.9 && params.padding <= 28.5 {
