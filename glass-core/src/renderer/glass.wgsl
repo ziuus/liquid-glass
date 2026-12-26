@@ -2117,13 +2117,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             col = mix(lens, frosted_txt, text_mix);
         } else {
             // Pure crystal Liquid Glass by default (zero forced blur everywhere).
-            // Large menus opt in explicitly by passing params.blur_radius > 0.5,
-            // keeping rims, dock, launcher, and compact pills 100% razor-sharp.
-            let body = smoothstep(0.0, 0.95, t);
-            let quiet_w = sheet * body;
-            if params.blur_radius > 0.5 && quiet_w > 0.01 {
+            // Menus that opt in via params.blur_radius > 0.5 receive uniform silky
+            // Gaussian bokeh across both the card AND its nested pills/edges so
+            // nothing clashes with mismatched sharp rectangles inside blurred glass.
+            if params.blur_radius > 0.5 {
                 let quiet = sample_frost_blur(uv + off_uv, params.blur_radius);
-                col = mix(sharp_col, quiet, clamp(quiet_w * 0.90, 0.0, 0.90));
+                let edge_blend = smoothstep(0.0, 0.18, t);
+                col = mix(sharp_col, quiet, clamp(0.88 * edge_blend, 0.0, 0.88));
             } else {
                 col = sharp_col;
             }
