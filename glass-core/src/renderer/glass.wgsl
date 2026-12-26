@@ -2116,15 +2116,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             );
             col = mix(lens, frosted_txt, text_mix);
         } else {
-            // Pure crystal dock, compact pills, nested pills, and curved Snell rims;
-            // large on-demand text-bearing menus (sheet > 0) receive silky 60-tap
-            // interior Gaussian bokeh (zero dark overlay, zero diamond grid) so
-            // pure #000/#FFF ink reads effortlessly over busy photography.
+            // Pure crystal Liquid Glass by default (zero forced blur everywhere).
+            // Large menus opt in explicitly by passing params.blur_radius > 0.5,
+            // keeping rims, dock, launcher, and compact pills 100% razor-sharp.
             let body = smoothstep(0.0, 0.95, t);
             let quiet_w = sheet * body;
-            if quiet_w > 0.01 {
-                let frost_r = max(params.blur_radius, 16.0);
-                let quiet = sample_frost_blur(uv + off_uv, frost_r);
+            if params.blur_radius > 0.5 && quiet_w > 0.01 {
+                let quiet = sample_frost_blur(uv + off_uv, params.blur_radius);
                 col = mix(sharp_col, quiet, clamp(quiet_w * 0.90, 0.0, 0.90));
             } else {
                 col = sharp_col;
