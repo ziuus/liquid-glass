@@ -42,6 +42,9 @@ jobs:
       - name: Cargo Test
         run: cargo test --workspace
 
+      - name: Run the headless developer quickstart
+        run: cargo run --locked -p simple-demo
+
       - name: Validate AGENTS.md exists and is non-empty
         run: |
           test -s AGENTS.md || (echo "AGENTS.md is missing or empty" && exit 1)

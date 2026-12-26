@@ -49,11 +49,11 @@ let surface = GlassSurface::new()
 ### Rendering (glass-core)
 
 ```rust
-use glass_core::{GlassRenderer, SharedGpu};
+use glass_core::SharedGpu;
 
-// Initialize renderer (async)
-let gpu = SharedGpu::new(&window, width, height).await?;
-let mut renderer = GlassRenderer::new_with_gpu(gpu.clone(), width, height)?;
+// Initialize renderer (async, window is an Arc to a window handle)
+let gpu = SharedGpu::new().await?;
+let mut renderer = gpu.create_renderer(window.clone(), width, height)?;
 
 // Each frame:
 let surfaces: Vec<GlassSurface> = collect_my_surfaces();
@@ -138,6 +138,22 @@ slider.update(delta_time);
 
 let value = slider.value;      // current 0.0–1.0 value
 let surfaces = slider.to_surfaces();
+```
+
+### GlassTextInput
+
+Text input uses the same coordinate space for bounds, pointer events, character advance and padding. Normalized bounds use proportional default metrics; set `char_width` and `pad_x` to match your actual rendered font if needed. Always route both pointer press and release through the widget collection.
+
+```rust
+use glass_ui::{GlassTextInput, GlassWidget};
+
+let mut widget = GlassWidget::new();
+widget.add_input(GlassTextInput::new(0.1, 0.2, 0.7, 0.08, "Search..."));
+widget.on_pointer_down(cursor_x, cursor_y);
+widget.on_pointer_move(cursor_x, cursor_y);
+widget.on_pointer_up(cursor_x, cursor_y);
+// On committed text input:
+widget.input_text("hello");
 ```
 
 ### GlassWidget (collection)
@@ -330,14 +346,14 @@ let surfaces = load_from_json(&json)?;
 
 **Wayland surface not appearing**
 - Requires a compositor with `wlr-layer-shell-unstable-v1` support (Hyprland, Sway, niri, etc.)
-- Run `cargo run -p glass-panel` to test layer shell
+- For the complete layer-shell desktop, see [Atlantis](https://github.com/ziuus/atlantis). This library workspace does not contain a `glass-panel` binary.
 
 ---
 
 ## Next Steps
 
-- Flagship desktop shell: `examples/liquid-shell/` — run `./install.sh`
-- Floating media island: `cargo run --release -p glass-panel`
+- Flagship desktop shell and media island: [Atlantis](https://github.com/ziuus/atlantis) (separate repository)
+- Headless materials and spring demo: `cargo run --release -p simple-demo`
 - Cross-platform window: `cargo run --release -p simple-window`
 - Render snapshot tests: `cargo test -p glass-core --test test_render_shader`
 - Architecture: [`ARCHITECTURE.md`](../ARCHITECTURE.md)
