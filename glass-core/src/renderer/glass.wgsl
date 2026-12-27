@@ -2211,17 +2211,17 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let bounce_lobe = pow(shadow_facing, 2.6);
         // Only the lit curve and subtle opposite bounce catch light — zero chalky outline on dark sides.
         let corner = clamp(2.0 * abs(eff_grad.x * eff_grad.y), 0.0, 1.0);
-        let reflection = 0.18 + 0.68 * key_lobe + 0.28 * bounce_lobe + 0.18 * corner;
-        // Crisp optical Fresnel lip that stays luminous over both dark foliage and bright snow.
-        let dark_clarity = mix(0.95, 1.0, bright);
-        let crest = lip_entry * (1.0 - smoothstep(0.55, 2.25, depth)) * 0.38;
+        let reflection = 0.06 + 0.68 * key_lobe + 0.30 * bounce_lobe + 0.14 * corner;
+        // Polished curved Fresnel lip — gleams on key & bounce arcs without a wireframe outline.
+        let dark_clarity = mix(0.92, 1.0, bright);
+        let crest = lip_entry * (1.0 - smoothstep(0.50, 2.55, depth)) * 0.32;
         let crest_rgb = vec3<f32>(
-            lip_entry * (1.0 - smoothstep(0.55, 2.50, depth)) * 0.38,
+            lip_entry * (1.0 - smoothstep(0.50, 2.80, depth)) * 0.32,
             crest,
-            lip_entry * (1.0 - smoothstep(0.55, 2.00, depth)) * 0.38,
+            lip_entry * (1.0 - smoothstep(0.50, 2.30, depth)) * 0.32,
         );
         // Subtle inner meniscus shoulder along the curved bevel (zero milky interior haze).
-        let shoulder = lip_entry * (1.0 - smoothstep(0.8, 7.5, depth)) * 0.055 * (0.25 + 0.75 * key_lobe + 0.35 * bounce_lobe);
+        let shoulder = lip_entry * (1.0 - smoothstep(0.8, 7.5, depth)) * 0.052 * (0.22 + 0.78 * key_lobe + 0.32 * bounce_lobe);
         // True Total Internal Reflection (TIR) meniscus trough immediately inside the bright lip:
         // stays bright on the overhead-lit upper arc, deepens on shaded curves (macOS 26 Dock feel).
         let pale = smoothstep(0.50, 0.90, luma);
