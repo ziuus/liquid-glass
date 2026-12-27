@@ -2354,15 +2354,26 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let crystal_luminance = (0.02 + 0.035 * dark_factor) * effective_rim_boost;
             let core_glow = pow(cyl_bulge, 1.8) * crystal_luminance;
 
-            // Directional Fresnel shoulder keeps the glass legible on dark walls without a hard outline
-            let fresnel_360 = smoothstep(1.75, 0.0, depth) * (0.32 + 0.55 * light_facing) * effective_rim_boost;
+            // Per-pixel adaptive contrast: if a bright streak (e.g. lightning, clouds, sun glare)
+            // cuts behind a numeral on an otherwise dark wallpaper, switch that stroke's rim & depth
+            // smoothly from white Fresnel to a crisp dark optical meniscus so it never vanishes.
+            let bright_streak = smoothstep(0.32, 0.72, local_luma);
+            let fresnel_360 = smoothstep(1.75, 0.0, depth) * (0.32 + 0.55 * light_facing) * effective_rim_boost * (1.0 - bright_streak * 0.85);
 
             // Subtle shadow-side bottom reflection
-            let shadow_grounding = smoothstep(1.3, 0.0, depth) * pow(shadow_facing, 2.2) * 0.16 * crystal_tint;
+            let shadow_grounding = smoothstep(1.3, 0.0, depth) * pow(shadow_facing, 2.2) * 0.16 * crystal_tint * (1.0 - bright_streak * 0.80);
 
-            inner_luma_core = crystal_tint * (core_glow + cyl_diffuse) + light_guide + vec3<f32>(fresnel_360) + shadow_grounding;
+            // Dark optical meniscus + subtle neutral depth strictly where local_luma is blazing bright
+            let streak_meniscus = smoothstep(2.4, 0.0, depth) * (0.40 + 0.28 * pow(shadow_facing, 1.25)) * bright_streak * effective_rim_boost;
+            let streak_body = smoothstep(0.0, 6.0, depth) * 0.22 * bright_streak;
+
+            inner_luma_core = crystal_tint * ((core_glow + cyl_diffuse) * (1.0 - bright_streak))
+                + light_guide * (1.0 - bright_streak * 0.75)
+                + vec3<f32>(fresnel_360)
+                + shadow_grounding
+                - vec3<f32>(streak_meniscus + streak_body);
         }
-        base_surface = panel_col + glass_sheen + vec3<f32>(dark_spec + dark_rim) + inner_luma_core;
+        base_surface = max(panel_col + glass_sheen + vec3<f32>(dark_spec + dark_rim) + inner_luma_core, vec3<f32>(0.0));
     }
 
     let app = render_element_appearance(local_px, half_size, params.padding, params.tint.y, params.time, params.tint, effective_light);
