@@ -2149,15 +2149,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 let edge_blend = smoothstep(0.0, 0.18, t);
                 col = mix(sharp_col, quiet, clamp(0.88 * edge_blend, 0.0, 0.88));
             } else if is_nested_well {
-                // Nested liquid glass buttons match the parent card's optical bokeh
-                // (never pasting razor-sharp twig cutouts inside blurred glass) and
-                // float cleanly via curved bevel refraction + slight proportional lift.
-                let bokeh = sample_soft_bokeh(uv + off_uv, 10.5);
+                // Nested liquid glass buttons match the parent card's low-radius optical softening
+                // (never heavy frost mush, never sharp twig cutouts) with proportional lens lift.
+                let bokeh = sample_soft_bokeh(uv + off_uv, 4.5);
                 col = bokeh * 1.12;
             } else if sheet > 0.01 && !is_bottom_dock {
-                let bokeh = sample_soft_bokeh(uv + off_uv, 10.5);
-                let edge_blend = smoothstep(0.0, 0.18, t);
-                col = mix(sharp_col, bokeh, clamp(sheet * edge_blend * 0.92, 0.0, 0.92));
+                let bokeh = sample_soft_bokeh(uv + off_uv, 4.5);
+                let edge_blend = smoothstep(0.0, 0.16, t);
+                col = mix(sharp_col, bokeh, clamp(sheet * edge_blend * 0.78, 0.0, 0.78));
             } else {
                 col = sharp_col;
             }
@@ -2276,8 +2275,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // dark backgrounds stay 100% untouched; bright snow/sunlight roll smoothly into
         // luminous jewel-toned glass so pure #FFFFFF text stays legible without a black slab.
         let is_text_card = (sheet > 0.01 || is_nested_well) && !is_bottom_dock;
-        let knee = select(0.34, 0.22, is_text_card);
-        let room = select(0.26, 0.18, is_text_card);
+        let knee = select(0.34, 0.28, is_text_card);
+        let room = select(0.26, 0.22, is_text_card);
         let rolled = knee + room * (1.0 - exp(-max(lit_l - knee, 0.0) / room));
         let tone = select(1.0, rolled / max(lit_l, 0.001), lit_l > knee);
         let bevel_sat = 1.15 + 0.16 * rim_zone;
