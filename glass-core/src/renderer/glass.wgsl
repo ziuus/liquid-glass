@@ -1864,20 +1864,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         if is_liquid_text {
             return sample_overlay_linear(uv);
         }
-        let shadow_radius = select(7.0, 12.0, style_mode >= 1.5);
+        let shadow_radius = select(7.0, 18.0, style_mode >= 1.5);
         if sdf < shadow_radius && top_flush > 0.01 {
             let light_vec_2d = normalize(vec2<f32>(-0.45, -0.65));
             let shadow_facing = max(dot(grad_2d, -light_vec_2d), 0.0);
-            if shadow_facing > 0.02 {
-                let shadow_norm = clamp(sdf / shadow_radius, 0.0, 1.0);
-                let falloff = exp(-3.0 * shadow_norm) * (1.0 - smoothstep(0.5, 1.0, shadow_norm));
-                // A shadow only reads as real where there is light for it to block.
-                let under = dot(textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-                let shadow_strength = mix(0.12, 0.16, is_light) * mix(0.2, 1.0, smoothstep(0.02, 0.35, under));
-                let shadow_alpha = falloff * shadow_strength * pow(shadow_facing, 1.6) * top_flush;
-                if shadow_alpha > 0.002 {
-                    return vec4<f32>(0.0, 0.0, 0.0, shadow_alpha);
-                }
+            let shadow_norm = clamp(sdf / shadow_radius, 0.0, 1.0);
+            let falloff = exp(-2.6 * shadow_norm) * (1.0 - smoothstep(0.45, 1.0, shadow_norm));
+            // Soft 360° ambient elevation + stronger directional key shadow so floating panes
+            // separate crisply from bright snow, sky, and foliage without blurring them.
+            let dir_weight = 0.28 + 0.72 * pow(shadow_facing, 1.4);
+            let under = dot(textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+            let shadow_strength = mix(0.20, 0.24, is_light) * mix(0.25, 1.0, smoothstep(0.02, 0.30, under));
+            let shadow_alpha = falloff * shadow_strength * dir_weight * top_flush;
+            if shadow_alpha > 0.002 {
+                return vec4<f32>(0.0, 0.0, 0.0, shadow_alpha);
             }
         }
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
@@ -1960,7 +1960,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         dome_disp_px = -dome_norm * (1.0 - r_sq * 0.42) * (min(half_size.x, half_size.y) * dome_curve) * dome_weight;
     }
 
-    let bend = select(thickness * 2.45, min(thickness * 0.42, 11.0), is_liquid_text);
+    let bend = select(thickness * 2.85, min(thickness * 0.42, 11.0), is_liquid_text);
     // Launcher selection (27.25) travels with the CPU spring. Its lens
     // displaces only the backdrop, leaving overlay text and icons sharp.
     // params.deformation carries signed normalized velocity (-1..1).
@@ -2211,17 +2211,17 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let bounce_lobe = pow(shadow_facing, 2.6);
         // Only the lit curve and subtle opposite bounce catch light — zero chalky outline on dark sides.
         let corner = clamp(2.0 * abs(eff_grad.x * eff_grad.y), 0.0, 1.0);
-        let reflection = 0.03 + 0.64 * key_lobe + 0.26 * bounce_lobe + 0.14 * corner;
-        // Razor-thin optical Fresnel lip (zero white shadow/haze band on dark panels).
-        let dark_clarity = mix(0.76, 0.88, bright);
-        let crest = lip_entry * (1.0 - smoothstep(0.55, 1.85, depth)) * 0.28;
+        let reflection = 0.18 + 0.68 * key_lobe + 0.28 * bounce_lobe + 0.18 * corner;
+        // Crisp optical Fresnel lip that stays luminous over both dark foliage and bright snow.
+        let dark_clarity = mix(0.95, 1.0, bright);
+        let crest = lip_entry * (1.0 - smoothstep(0.55, 2.25, depth)) * 0.38;
         let crest_rgb = vec3<f32>(
-            lip_entry * (1.0 - smoothstep(0.55, 2.05, depth)) * 0.28,
+            lip_entry * (1.0 - smoothstep(0.55, 2.50, depth)) * 0.38,
             crest,
-            lip_entry * (1.0 - smoothstep(0.55, 1.65, depth)) * 0.28,
+            lip_entry * (1.0 - smoothstep(0.55, 2.00, depth)) * 0.38,
         );
-        // Barely-there optical lip roll (tight 3.0px falloff, zero chalky inner fog).
-        let shoulder = lip_entry * (1.0 - smoothstep(0.5, 3.0, depth)) * 0.022 * (0.20 + 0.80 * key_lobe + 0.20 * bounce_lobe);
+        // Subtle inner meniscus shoulder along the curved bevel (zero milky interior haze).
+        let shoulder = lip_entry * (1.0 - smoothstep(0.8, 7.5, depth)) * 0.055 * (0.25 + 0.75 * key_lobe + 0.35 * bounce_lobe);
         // True Total Internal Reflection (TIR) meniscus trough immediately inside the bright lip:
         // stays bright on the overhead-lit upper arc, deepens on shaded curves (macOS 26 Dock feel).
         let pale = smoothstep(0.50, 0.90, luma);
@@ -2247,22 +2247,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let bevel_sat = 1.15 + 0.16 * rim_zone;
         let dark_body = max(mix(vec3<f32>(lit_l), lit, bevel_sat) * tone, vec3<f32>(0.0));
         let body_color = mix(dark_body, lit, effective_light);
-        // Adapt Fresnel rim hue and intensity to the exact pixel color directly behind each edge:
-        // dark forest -> subtle sage sheen, autumn -> warm champagne-gold, sky -> crisp ice-white.
+        // Specular crystal rim lightly kissed by backdrop chroma (stays bright even on dark crimson leaves).
         let edge_max = max(max(col.r, col.g), max(col.b, 0.001));
         let edge_chroma = clamp(col / edge_max, vec3<f32>(0.0), vec3<f32>(1.0));
         let edge_sat = edge_max - min(min(col.r, col.g), col.b);
-        let tint_strength = clamp(0.45 + edge_sat * 0.40, 0.45, 0.78);
+        let tint_strength = clamp(0.18 + edge_sat * 0.20, 0.18, 0.36);
         let rim_color = mix(
-            vec3<f32>(1.0),
-            mix(edge_chroma, vec3<f32>(1.0), 0.28 + 0.36 * bright),
+            vec3<f32>(0.96, 0.98, 1.0),
+            mix(edge_chroma, vec3<f32>(1.0), 0.45 + 0.30 * bright),
             tint_strength,
         );
-        let rim_gain = mix(0.62, 1.0, smoothstep(0.03, 0.55, luma));
         base_surface = mix(
             body_color * (1.0 - max(shade, row_inset)),
             rim_color,
-            clamp((highlight + vec3<f32>(row_glint)) * effective_rim_boost * rim_gain, vec3<f32>(0.0), vec3<f32>(1.0)),
+            clamp((highlight + vec3<f32>(row_glint)) * effective_rim_boost, vec3<f32>(0.0), vec3<f32>(1.0)),
         );
     } else if effective_light > 0.5 {
         // ── LIGHT / WHITE BACKDROP: CRYSTALLINE SPECULAR GLINT + SHADOW-SIDE OPTICAL GROUNDING ──
