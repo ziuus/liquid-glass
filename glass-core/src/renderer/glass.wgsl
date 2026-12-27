@@ -278,6 +278,18 @@ fn sample_frost_blur(uv: vec2<f32>, radius: f32) -> vec3<f32> {
     return sum.rgb / sum.w;
 }
 
+// Fast 19-tap phased 2-ring Gaussian bokeh (3.2x faster than 60-tap frost) for Apple
+// Liquid Glass Regular text-bearing cards: keeps Mt. Fuji/leaves recognizable while
+// smoothing harsh twigs behind small labels.
+fn sample_soft_bokeh(uv: vec2<f32>, radius: f32) -> vec3<f32> {
+    let center_rgb = sample_bg_mirror(uv);
+    let rad_uv = radius / params.surface_size;
+    var sum = vec4<f32>(center_rgb, 1.0);
+    sum += sample_frost_ring(uv, rad_uv, 0.42, 6.0, 0.0);
+    sum += sample_frost_ring(uv, rad_uv, 0.92, 12.0, 0.2617994);
+    return sum.rgb / sum.w;
+}
+
 // ── Struct for Clean Minimalist Element Appearance ──
 struct ElementAppearance {
     glyph_mask: f32,
@@ -2121,14 +2133,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             );
             col = mix(lens, frosted_txt, text_mix);
         } else {
-            // Pure crystal Liquid Glass by default (zero forced blur everywhere).
-            // Menus that opt in via params.blur_radius > 0.5 receive uniform silky
-            // Gaussian bokeh across both the card AND its nested pills/edges so
-            // nothing clashes with mismatched sharp rectangles inside blurred glass.
+            // Apple Liquid Glass Regular material split:
+            // - Explicit blur_radius > 0.5: full 60-tap uniform bokeh
+            // - Text-bearing cards (Launcher, Control Center, Hub, Tasks, Manage): fast 19-tap
+            //   light optical bokeh (r=7.5px) strictly inside the curved bezel so subjects stay
+            //   recognizable while twigs never stab through labels.
+            // - Dock, compact pills, nested wells, Hero Clock: 100% razor-sharp crystal.
             if params.blur_radius > 0.5 {
                 let quiet = sample_frost_blur(uv + off_uv, params.blur_radius);
                 let edge_blend = smoothstep(0.0, 0.18, t);
                 col = mix(sharp_col, quiet, clamp(0.88 * edge_blend, 0.0, 0.88));
+            } else if sheet > 0.01 && !is_nested_well && !is_bottom_dock {
+                let bokeh = sample_soft_bokeh(uv + off_uv, 7.5);
+                let edge_blend = smoothstep(0.0, 0.22, t);
+                col = mix(sharp_col, bokeh, clamp(sheet * edge_blend * 0.88, 0.0, 0.88));
             } else {
                 col = sharp_col;
             }
@@ -2243,10 +2261,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let transmit = exp(-vec3<f32>(0.025, 0.018, 0.012) * slab_h * slab);
         let lit = col * transmit + internal_guide;
         let lit_l = dot(lit, vec3<f32>(0.2126, 0.7152, 0.0722));
-        // Gentle photographic highlight roll-off (preserves true vibrant wallpaper color,
-        // no murky dark overlay). Text readability comes from interior optical diffusion.
-        let knee = 0.34;
-        let room = 0.26;
+        // Adaptive Apple Regular vibrancy & highlight roll-off (dark-ink / white-text cards):
+        // dark backgrounds stay 100% untouched; bright snow/sunlight roll smoothly into
+        // luminous jewel-toned glass so pure #FFFFFF text stays legible without a black slab.
+        let is_text_card = sheet > 0.01 && !is_nested_well && !is_bottom_dock;
+        let knee = select(0.34, 0.22, is_text_card);
+        let room = select(0.26, 0.18, is_text_card);
         let rolled = knee + room * (1.0 - exp(-max(lit_l - knee, 0.0) / room));
         let tone = select(1.0, rolled / max(lit_l, 0.001), lit_l > knee);
         let bevel_sat = 1.15 + 0.16 * rim_zone;
