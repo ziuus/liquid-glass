@@ -1859,25 +1859,30 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // ════════════════════════════════════════════
     // 1b. PHYSICAL 3D DIRECTIONAL AMBIENT CONTACT SHADOW
     // ════════════════════════════════════════════
-    // Contact shadow and a broader penumbra beneath the floating edge.
+    // Nested glass wells (padding == 27.5) sit inside a parent card and skip outer drop shadows.
+    let is_nested_well = abs(params.padding - 27.5) < 0.05;
     if sdf > 0.0 {
         if is_liquid_text {
             return sample_overlay_linear(uv);
         }
-        let shadow_radius = select(7.0, 18.0, style_mode >= 1.5);
+        if is_nested_well {
+            return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        }
+        let shadow_radius = select(7.0, 14.0, style_mode >= 1.5);
         if sdf < shadow_radius && top_flush > 0.01 {
             let light_vec_2d = normalize(vec2<f32>(-0.45, -0.65));
             let shadow_facing = max(dot(grad_2d, -light_vec_2d), 0.0);
             let shadow_norm = clamp(sdf / shadow_radius, 0.0, 1.0);
-            let falloff = exp(-2.6 * shadow_norm) * (1.0 - smoothstep(0.45, 1.0, shadow_norm));
-            // Soft 360° ambient elevation + stronger directional key shadow so floating panes
-            // separate crisply from bright snow, sky, and foliage without blurring them.
-            let dir_weight = 0.28 + 0.72 * pow(shadow_facing, 1.4);
-            let under = dot(textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-            let shadow_strength = mix(0.20, 0.24, is_light) * mix(0.25, 1.0, smoothstep(0.02, 0.30, under));
-            let shadow_alpha = falloff * shadow_strength * dir_weight * top_flush;
-            if shadow_alpha > 0.002 {
-                return vec4<f32>(0.0, 0.0, 0.0, shadow_alpha);
+            let falloff = exp(-2.8 * shadow_norm) * (1.0 - smoothstep(0.45, 1.0, shadow_norm));
+            let dir_weight = 0.24 + 0.76 * pow(shadow_facing, 1.5);
+            let approx_alpha = falloff * 0.22 * dir_weight * top_flush;
+            if approx_alpha > 0.004 {
+                let under = dot(textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+                let shadow_strength = mix(0.18, 0.22, is_light) * mix(0.25, 1.0, smoothstep(0.02, 0.30, under));
+                let shadow_alpha = falloff * shadow_strength * dir_weight * top_flush;
+                if shadow_alpha > 0.002 {
+                    return vec4<f32>(0.0, 0.0, 0.0, shadow_alpha);
+                }
             }
         }
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
@@ -2016,11 +2021,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(r_disp, mag, b_disp, 1.0);
     }
 
-    // Smooth 7-tap spectral Cauchy dispersion along the refractive bevel rim;
-    // interior pixels without dispersion take a single texture tap.
+    // Smooth 7-tap spectral Cauchy dispersion along top-level refractive bevel rims;
+    // nested glass wells (27.5) and flat interiors take a single crisp texture tap.
     let rim_factor = smoothstep(bezel * 1.65, 0.0, depth);
-    let disp_mask = max(rim_factor, row_rim);
-    let disp = clamp(select(0.18, params.dispersion, params.dispersion >= 0.01) + water_edge_caustic * 0.08 + row_rim * (0.06 + 0.10 * row_speed), 0.14, 0.32) * disp_mask;
+    let disp_mask = select(max(rim_factor, row_rim), 0.0, is_nested_well);
+    let disp = select(0.0, clamp(select(0.18, params.dispersion, params.dispersion >= 0.01) + water_edge_caustic * 0.08 + row_rim * (0.06 + 0.10 * row_speed), 0.14, 0.32) * disp_mask, disp_mask > 0.001);
     var sharp_col = vec3<f32>(0.0);
     if disp <= 0.001 {
         let raw_uv = uv + off_uv;
