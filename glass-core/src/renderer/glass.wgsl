@@ -278,16 +278,21 @@ fn sample_frost_blur(uv: vec2<f32>, radius: f32) -> vec3<f32> {
     return sum.rgb / sum.w;
 }
 
-// Fast 19-tap phased 2-ring Gaussian bokeh (3.2x faster than 60-tap frost) for Apple
-// Liquid Glass Regular text-bearing cards: keeps Mt. Fuji/leaves recognizable while
-// smoothing harsh twigs behind small labels.
+// Isotropic 4x4 Gaussian grid (16 unrolled hardware-bilinear taps — faster than 19-tap polar
+// rings, valid in Naga 0.19, and completely free of crosshatch/diamond ringing on sharp foliage).
 fn sample_soft_bokeh(uv: vec2<f32>, radius: f32) -> vec3<f32> {
-    let center_rgb = sample_bg_mirror(uv);
-    let rad_uv = radius / params.surface_size;
-    var sum = vec4<f32>(center_rgb, 1.0);
-    sum += sample_frost_ring(uv, rad_uv, 0.42, 6.0, 0.0);
-    sum += sample_frost_ring(uv, rad_uv, 0.92, 12.0, 0.2617994);
-    return sum.rgb / sum.w;
+    let r = radius / params.surface_size;
+    let ox0 = -0.82 * r.x; let ox1 = -0.27 * r.x; let ox2 = 0.27 * r.x; let ox3 = 0.82 * r.x;
+    let oy0 = -0.82 * r.y; let oy1 = -0.27 * r.y; let oy2 = 0.27 * r.y; let oy3 = 0.82 * r.y;
+    let row0 = (sample_bg_mirror(uv + vec2<f32>(ox0, oy0)) + sample_bg_mirror(uv + vec2<f32>(ox3, oy0))) * 0.145
+        + (sample_bg_mirror(uv + vec2<f32>(ox1, oy0)) + sample_bg_mirror(uv + vec2<f32>(ox2, oy0))) * 0.355;
+    let row1 = (sample_bg_mirror(uv + vec2<f32>(ox0, oy1)) + sample_bg_mirror(uv + vec2<f32>(ox3, oy1))) * 0.145
+        + (sample_bg_mirror(uv + vec2<f32>(ox1, oy1)) + sample_bg_mirror(uv + vec2<f32>(ox2, oy1))) * 0.355;
+    let row2 = (sample_bg_mirror(uv + vec2<f32>(ox0, oy2)) + sample_bg_mirror(uv + vec2<f32>(ox3, oy2))) * 0.145
+        + (sample_bg_mirror(uv + vec2<f32>(ox1, oy2)) + sample_bg_mirror(uv + vec2<f32>(ox2, oy2))) * 0.355;
+    let row3 = (sample_bg_mirror(uv + vec2<f32>(ox0, oy3)) + sample_bg_mirror(uv + vec2<f32>(ox3, oy3))) * 0.145
+        + (sample_bg_mirror(uv + vec2<f32>(ox1, oy3)) + sample_bg_mirror(uv + vec2<f32>(ox2, oy3))) * 0.355;
+    return (row0 + row3) * 0.145 + (row1 + row2) * 0.355;
 }
 
 // ── Struct for Clean Minimalist Element Appearance ──
