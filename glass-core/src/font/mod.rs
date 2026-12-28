@@ -203,21 +203,24 @@ impl UIFont {
     }
 
     /// Preserve clear hierarchy between titles (SemiBold) and descriptions (Medium/Regular).
-    /// Only bump very tiny Regular body copy (< 12.5px) up one notch to stay legible over glass.
+    /// Keep small glass labels crisp without razor-thin stems.
     fn optical_weight(px: f32, weight: FontWeight) -> FontWeight {
         match weight {
-            FontWeight::Regular if px < 12.5 => FontWeight::Medium,
+            FontWeight::Regular if px < 15.0 => FontWeight::Medium,
+            FontWeight::Medium if px < 12.2 => FontWeight::SemiBold,
             other => other,
         }
     }
 
-    /// Optical tracking in pixels tuned for Plus Jakarta Sans.
+    /// Optical tracking in pixels tuned for Plus Jakarta Sans over translucent glass.
     fn tracking(px: f32) -> f32 {
         if px < 12.5 {
-            0.12
+            0.22
+        } else if px < 14.8 {
+            0.08
         } else if px > 24.0 {
             -px * 0.018
-        } else if px >= 15.0 {
+        } else if px >= 16.0 {
             -px * 0.008
         } else {
             0.0
@@ -229,9 +232,18 @@ impl UIFont {
         let scale = PxScale::from(size * Self::global_scale());
         let scaled = font.as_scaled(scale);
         let mut width = 0.0;
-        for ch in text.chars() {
+        let mut prev_id: Option<ab_glyph::GlyphId> = None;
+        let mut chars = text.chars().peekable();
+        while let Some(ch) = chars.next() {
             let glyph = scaled.scaled_glyph(ch);
-            width += scaled.h_advance(glyph.id) + Self::tracking(scale.y);
+            if let Some(pid) = prev_id {
+                width += scaled.kern(pid, glyph.id);
+            }
+            width += scaled.h_advance(glyph.id);
+            if chars.peek().is_some() {
+                width += Self::tracking(scale.y);
+            }
+            prev_id = Some(glyph.id);
         }
         width
     }
@@ -361,12 +373,24 @@ impl UIFont {
 
         let is_dark_ink =
             (color[0] as u32 * 299 + color[1] as u32 * 587 + color[2] as u32 * 114) < 115_000;
-        // Compensate linear-framebuffer alpha blending for dark ink while keeping light ink sleek.
-        let gamma_exp = if is_dark_ink { 0.74f32 } else { 1.04f32 };
+        // Balanced stem darkening for linear-space compositing: avoids muddy dark blobs
+        // on porcelain-white pills while keeping white glyphs crisp on dark glass.
+        let gamma_exp = if is_dark_ink { 0.88f32 } else { 0.86f32 };
 
-        for ch in text.chars() {
+        let mut prev_id: Option<ab_glyph::GlyphId> = None;
+        let mut chars = text.chars().peekable();
+        while let Some(ch) = chars.next() {
             let glyph = scaled.scaled_glyph(ch);
-            let adv = scaled.h_advance(glyph.id) + Self::tracking(scale.y);
+            let glyph_id = glyph.id;
+            if let Some(pid) = prev_id {
+                pen_x += scaled.kern(pid, glyph_id);
+            }
+            let adv = scaled.h_advance(glyph_id)
+                + if chars.peek().is_some() {
+                    Self::tracking(scale.y)
+                } else {
+                    0.0
+                };
             let mut positioned = glyph;
             positioned.position = point(pen_x, baseline_y);
 
@@ -377,7 +401,6 @@ impl UIFont {
                     let py = bounds.min.y as i32 + gy as i32;
                     if px >= 0 && px < width as i32 && py >= 0 && py < height as i32 {
                         let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
-                        // Asymmetric stem darkening balances sRGB/linear perceptual stroke weight for dark and light ink.
                         let shaped_cov = if coverage > 0.0 {
                             coverage.clamp(0.0, 1.0).powf(gamma_exp)
                         } else {
@@ -387,6 +410,7 @@ impl UIFont {
                     }
                 });
             }
+            prev_id = Some(glyph_id);
             pen_x += adv;
         }
         pen_x
