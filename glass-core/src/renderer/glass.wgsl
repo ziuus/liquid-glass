@@ -1897,11 +1897,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let dir_weight = 0.28 + 0.72 * pow(shadow_facing, 1.35);
             let approx_alpha = falloff * 0.17 * dir_weight * top_flush;
             if approx_alpha > 0.003 {
-                let under = dot(textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+                let under_rgb = textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb;
+                let under = dot(under_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
                 let shadow_strength = mix(0.14, 0.17, is_light) * mix(0.25, 1.0, smoothstep(0.02, 0.30, under));
                 let shadow_alpha = falloff * shadow_strength * dir_weight * top_flush;
                 if shadow_alpha > 0.002 {
-                    return vec4<f32>(0.0, 0.0, 0.0, shadow_alpha);
+                    // Slope contact shadow toward a deepened version of the underlying wallpaper color
+                    // instead of flat neutral black so shadows integrate naturally with warm/cool scenes.
+                    let shadow_tint = under_rgb * 0.24;
+                    return vec4<f32>(shadow_tint * shadow_alpha, shadow_alpha);
                 }
             }
         }
