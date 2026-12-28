@@ -2281,19 +2281,26 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let key_arc = pow(light_facing, 2.1);
         let bounce_arc = pow(shadow_facing, 2.6);
 
+        // Derive crystal tint & specular hue from local wallpaper photons (never cold blue on warm scenes)
+        let ambient_photons = max(sharp_col, sample_frost_blur(uv, 16.0));
+        let ambient_max = max(max(ambient_photons.r, ambient_photons.g), max(ambient_photons.b, 0.008));
+        let ambient_chroma = ambient_photons / ambient_max;
+        let crystal_hue = mix(vec3<f32>(0.92, 0.94, 0.98), ambient_chroma, clamp(ambient_max * 16.0, 0.0, 0.78));
+        let spec_tint = mix(vec3<f32>(1.0, 0.99, 0.98), crystal_hue, 0.42);
+
         // Crisp specular rim + lower-right internal bounce; attenuates cleanly on blazing highlights
         let rim_amp = (0.28 + 0.66 * key_arc + 0.22 * bounce_arc) * bevel_lip * effective_rim_boost;
         let shoulder_amp = (0.04 + 0.14 * key_arc + 0.05 * bounce_arc) * inner_shoulder * effective_rim_boost;
-        let crystal_spec = vec3<f32>(0.96, 0.98, 1.0) * (rim_amp + shoulder_amp) * (0.22 + 0.78 * dark_bg);
+        let crystal_spec = spec_tint * (rim_amp + shoulder_amp) * (0.22 + 0.78 * dark_bg);
 
         // Dark optical meniscus on bright wallpaper regions so digits stay crisp over lightning/sky
         let meniscus = smoothstep(2.8, 0.0, depth) * (0.26 + 0.22 * pow(shadow_facing, 1.25)) * bright_streak * effective_rim_boost;
         let edge_depth = smoothstep(0.0, 5.0, depth) * 0.08 * bright_streak;
 
-        // Subtle cool crystal body lift strictly on very dark backgrounds so digits never
-        // vanish into pitch black, while remaining ~100% pure transparent glass elsewhere.
+        // Subtle wallpaper-matched crystal body lift strictly on very dark backgrounds so digits
+        // never vanish into pitch black, while remaining ~100% pure transparent glass elsewhere.
         let dark_factor = clamp((0.28 - local_luma) / 0.28, 0.0, 1.0);
-        let crystal_body_lift = vec3<f32>(0.024, 0.042, 0.068) * dark_factor * dark_bg * effective_rim_boost;
+        let crystal_body_lift = crystal_hue * (0.048 * dark_factor * dark_bg * effective_rim_boost);
 
         // Very subtle water caustic glint on pointer hover
         let caustic = (water_edge_caustic * (0.28 + 0.40 * light_facing) + water_glint * 0.28) * top_flush * dark_bg;
