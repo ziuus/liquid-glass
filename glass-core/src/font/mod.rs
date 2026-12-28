@@ -100,16 +100,26 @@ impl UIFont {
         // Keep the outline on the same pixel grid used to measure its bounds.
         // Fractional origins can leave a stray coverage column on the next glyph.
         let gap = (cap_height * 0.065).round();
-        let mut pen = 16.0;
+        let mut pen: f32 = 16.0;
         let mut glyphs = Vec::new();
+        let mut colon_dots = Vec::new();
         for ch in text.chars() {
-            let scale = if ch == ':' {
-                PxScale::from(em * 0.80)
-            } else {
-                PxScale {
-                    x: em * 0.96,
-                    y: em,
-                }
+            if ch == ':' {
+                // Draw spherical blown-glass beads instead of blocky square colon glyphs
+                // so the SDF dome shows zero diagonal pyramid facets.
+                let r = (cap_height * 0.072).max(2.0);
+                let dot_w = (r * 2.0).ceil();
+                let dot_cx = pen.round() + dot_w * 0.5;
+                let sep = cap_height * 0.21;
+                let mid_y = 16.0 + cap_height * 0.5;
+                colon_dots.push((dot_cx, mid_y - sep, r));
+                colon_dots.push((dot_cx, mid_y + sep, r));
+                pen += dot_w + gap;
+                continue;
+            }
+            let scale = PxScale {
+                x: em * 0.96,
+                y: em,
             };
             let mut glyph = font.as_scaled(scale).scaled_glyph(ch);
             let Some(outline) = font.outline_glyph(glyph.clone()) else {
@@ -128,6 +138,23 @@ impl UIFont {
         let w = span.ceil() as usize + 32;
         let h = cap_height.ceil() as usize + 32;
         let mut mask = vec![0u8; w * h];
+        for (dcx, dcy, r) in colon_dots {
+            let x0 = (dcx - r - 2.0).floor().max(0.0) as usize;
+            let x1 = (dcx + r + 2.0).ceil().min(w.saturating_sub(1) as f32) as usize;
+            let y0 = (dcy - r - 2.0).floor().max(0.0) as usize;
+            let y1 = (dcy + r + 2.0).ceil().min(h.saturating_sub(1) as f32) as usize;
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let d = ((x as f32 + 0.5 - dcx).powi(2) + (y as f32 + 0.5 - dcy).powi(2)).sqrt();
+                    let cov = (r + 0.5 - d).clamp(0.0, 1.0);
+                    let v = (cov * 255.0).round() as u8;
+                    let idx = y * w + x;
+                    if v > mask[idx] {
+                        mask[idx] = v;
+                    }
+                }
+            }
+        }
         for glyph in glyphs {
             if let Some(outline) = font.outline_glyph(glyph) {
                 let origin = outline.px_bounds().min;
