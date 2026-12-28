@@ -2127,24 +2127,26 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             col = textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb;
         } else if is_liquid_text {
             if params.blur_radius < 8.0 {
-                // Clear refractive crystal numerals: razor-sharp transmission through the core
-                // with bold convex edge lensing and subtle RGB dispersion (zero milky frost).
+                // Clear refractive crystal numerals: silky dome roll-off eliminates Euclidean
+                // diamond X-creases inside colon dots and sharp stroke corners while keeping
+                // crisp convex edge lensing and subtle RGB dispersion.
                 let e = vec2<f32>(0.001);
-                let wall = pow(1.0 - smoothstep(0.0, 14.0, depth), 1.45);
-                let bend = -grad_2d * wall * 11.5 / params.surface_size;
+                let wall = pow(1.0 - smoothstep(0.0, 16.0, depth), 1.9);
+                let ridge_fade = smoothstep(0.0, 2.2, depth);
+                let bend = -grad_2d * wall * (0.45 + 0.55 * ridge_fade) * 10.5 / params.surface_size;
                 let lens = vec3<f32>(
                     textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 1.12, e, 1.0 - e), 0.0).r,
                     textureSampleLevel(background_texture, background_sampler, clamp(uv + bend, e, 1.0 - e), 0.0).g,
                     textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 0.88, e, 1.0 - e), 0.0).b,
                 );
-                let d = vec2<f32>(1.6) / params.surface_size;
+                let d = vec2<f32>(2.1) / params.surface_size;
                 let base_uv = uv + off_uv * 0.85;
                 let s0 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>(-d.x, -d.y), e, 1.0 - e), 0.0).rgb;
                 let s1 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>( d.x, -d.y), e, 1.0 - e), 0.0).rgb;
                 let s2 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>(-d.x,  d.y), e, 1.0 - e), 0.0).rgb;
                 let s3 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>( d.x,  d.y), e, 1.0 - e), 0.0).rgb;
                 let micro = (s0 + s1 + s2 + s3) * 0.25;
-                let core_mix = smoothstep(2.0, 12.0, depth) * 0.22;
+                let core_mix = smoothstep(3.0, 14.0, depth) * 0.28;
                 col = mix(lens, micro, core_mix);
             } else {
                 // Solid, airy macOS Tahoe frosted glass numerals: smooth interior diffusion
