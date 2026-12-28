@@ -2126,20 +2126,42 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             // Power-save fast path: 1-tap clear transmission, zero blur/dispersion overhead.
             col = textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb;
         } else if is_liquid_text {
-            // Solid, airy macOS Tahoe frosted glass numerals: smooth interior diffusion
-            // with only a subtle refractive edge (never hollow or noisy).
-            let radius = clamp(params.blur_radius * 0.65, 8.0, 22.0);
-            let frosted_txt = sample_frost_blur(uv + off_uv * 0.6, radius);
-            let text_mix = mix(0.45, 0.78, smoothstep(0.0, 6.0, depth));
-            let wall = pow(1.0 - smoothstep(0.0, 6.0, depth), 1.8);
-            let bend = -grad_2d * wall * 5.0 / params.surface_size;
-            let edge = vec2<f32>(0.001);
-            let lens = vec3<f32>(
-                textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 1.06, edge, 1.0 - edge), 0.0).r,
-                textureSampleLevel(background_texture, background_sampler, clamp(uv + bend, edge, 1.0 - edge), 0.0).g,
-                textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 0.94, edge, 1.0 - edge), 0.0).b,
-            );
-            col = mix(lens, frosted_txt, text_mix);
+            if params.blur_radius < 8.0 {
+                // Clear refractive crystal numerals: razor-sharp transmission through the core
+                // with bold convex edge lensing and subtle RGB dispersion (zero milky frost).
+                let e = vec2<f32>(0.001);
+                let wall = pow(1.0 - smoothstep(0.0, 14.0, depth), 1.45);
+                let bend = -grad_2d * wall * 11.5 / params.surface_size;
+                let lens = vec3<f32>(
+                    textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 1.12, e, 1.0 - e), 0.0).r,
+                    textureSampleLevel(background_texture, background_sampler, clamp(uv + bend, e, 1.0 - e), 0.0).g,
+                    textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 0.88, e, 1.0 - e), 0.0).b,
+                );
+                let d = vec2<f32>(1.6) / params.surface_size;
+                let base_uv = uv + off_uv * 0.85;
+                let s0 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>(-d.x, -d.y), e, 1.0 - e), 0.0).rgb;
+                let s1 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>( d.x, -d.y), e, 1.0 - e), 0.0).rgb;
+                let s2 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>(-d.x,  d.y), e, 1.0 - e), 0.0).rgb;
+                let s3 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>( d.x,  d.y), e, 1.0 - e), 0.0).rgb;
+                let micro = (s0 + s1 + s2 + s3) * 0.25;
+                let core_mix = smoothstep(2.0, 12.0, depth) * 0.22;
+                col = mix(lens, micro, core_mix);
+            } else {
+                // Solid, airy macOS Tahoe frosted glass numerals: smooth interior diffusion
+                // with only a subtle refractive edge (never hollow or noisy).
+                let radius = clamp(params.blur_radius * 0.65, 8.0, 22.0);
+                let frosted_txt = sample_frost_blur(uv + off_uv * 0.6, radius);
+                let text_mix = mix(0.45, 0.78, smoothstep(0.0, 6.0, depth));
+                let wall = pow(1.0 - smoothstep(0.0, 6.0, depth), 1.8);
+                let bend = -grad_2d * wall * 5.0 / params.surface_size;
+                let edge = vec2<f32>(0.001);
+                let lens = vec3<f32>(
+                    textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 1.06, edge, 1.0 - edge), 0.0).r,
+                    textureSampleLevel(background_texture, background_sampler, clamp(uv + bend, edge, 1.0 - edge), 0.0).g,
+                    textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 0.94, edge, 1.0 - edge), 0.0).b,
+                );
+                col = mix(lens, frosted_txt, text_mix);
+            }
         } else {
             // Apple Liquid Glass Regular material split:
             // - Explicit blur_radius > 0.5: full 60-tap uniform bokeh
@@ -2371,15 +2393,21 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             // Per-pixel adaptive contrast: if a bright streak (e.g. lightning, clouds, sun glare)
             // cuts behind a numeral on an otherwise dark wallpaper, switch that stroke's rim & depth
             // smoothly from white Fresnel to a crisp dark optical meniscus so it never vanishes.
+            let is_clear_crystal = params.blur_radius < 8.0;
             let bright_streak = smoothstep(0.32, 0.72, local_luma);
-            let fresnel_360 = smoothstep(1.75, 0.0, depth) * (0.32 + 0.55 * light_facing) * effective_rim_boost * (1.0 - bright_streak * 0.85);
+            let fresnel_att = select(bright_streak * 0.85, bright_streak * 0.35, is_clear_crystal);
+            let fresnel_360 = smoothstep(select(1.75, 2.35, is_clear_crystal), 0.0, depth)
+                * (select(0.32, 0.44, is_clear_crystal) + select(0.55, 0.68, is_clear_crystal) * light_facing)
+                * effective_rim_boost * (1.0 - fresnel_att);
 
             // Subtle shadow-side bottom reflection
             let shadow_grounding = smoothstep(1.3, 0.0, depth) * pow(shadow_facing, 2.2) * 0.16 * crystal_tint * (1.0 - bright_streak * 0.80);
 
             // Dark optical meniscus + subtle neutral depth strictly where local_luma is blazing bright
-            let streak_meniscus = smoothstep(2.4, 0.0, depth) * (0.40 + 0.28 * pow(shadow_facing, 1.25)) * bright_streak * effective_rim_boost;
-            let streak_body = smoothstep(0.0, 6.0, depth) * 0.22 * bright_streak;
+            let meniscus_amp = select(0.40, 0.24, is_clear_crystal) + select(0.28, 0.20, is_clear_crystal) * pow(shadow_facing, 1.25);
+            let body_amp = select(0.22, 0.06, is_clear_crystal);
+            let streak_meniscus = smoothstep(2.4, 0.0, depth) * meniscus_amp * bright_streak * effective_rim_boost;
+            let streak_body = smoothstep(0.0, 6.0, depth) * body_amp * bright_streak;
 
             inner_luma_core = crystal_tint * ((core_glow + cyl_diffuse) * (1.0 - bright_streak))
                 + light_guide * (1.0 - bright_streak * 0.75)
