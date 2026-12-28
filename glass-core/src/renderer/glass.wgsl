@@ -2131,22 +2131,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 // diamond X-creases inside colon dots and sharp stroke corners while keeping
                 // crisp convex edge lensing and subtle RGB dispersion.
                 let e = vec2<f32>(0.001);
-                let wall = pow(1.0 - smoothstep(0.0, 16.0, depth), 1.9);
+                let wall = pow(1.0 - smoothstep(0.0, 16.0, depth), 1.85);
                 let ridge_fade = smoothstep(0.0, 2.2, depth);
-                let bend = -grad_2d * wall * (0.45 + 0.55 * ridge_fade) * 10.5 / params.surface_size;
+                let bend = -grad_2d * wall * (0.45 + 0.55 * ridge_fade) * 13.5 / params.surface_size;
                 let lens = vec3<f32>(
-                    textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 1.12, e, 1.0 - e), 0.0).r,
+                    textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 1.14, e, 1.0 - e), 0.0).r,
                     textureSampleLevel(background_texture, background_sampler, clamp(uv + bend, e, 1.0 - e), 0.0).g,
-                    textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 0.88, e, 1.0 - e), 0.0).b,
+                    textureSampleLevel(background_texture, background_sampler, clamp(uv + bend * 0.86, e, 1.0 - e), 0.0).b,
                 );
-                let d = vec2<f32>(2.1) / params.surface_size;
+                let d = vec2<f32>(1.8) / params.surface_size;
                 let base_uv = uv + off_uv * 0.85;
                 let s0 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>(-d.x, -d.y), e, 1.0 - e), 0.0).rgb;
                 let s1 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>( d.x, -d.y), e, 1.0 - e), 0.0).rgb;
                 let s2 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>(-d.x,  d.y), e, 1.0 - e), 0.0).rgb;
                 let s3 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>( d.x,  d.y), e, 1.0 - e), 0.0).rgb;
                 let micro = (s0 + s1 + s2 + s3) * 0.25;
-                let core_mix = smoothstep(3.0, 14.0, depth) * 0.28;
+                let core_mix = smoothstep(3.0, 14.0, depth) * 0.14;
                 col = mix(lens, micro, core_mix);
             } else {
                 // Solid, airy macOS Tahoe frosted glass numerals: smooth interior diffusion
@@ -2245,7 +2245,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let edge_rim = smoothstep(1.5, 0.0, depth) * 0.08 * top_flush;
             base_surface = vec3<f32>(0.0, 0.0, 0.0) + vec3<f32>(edge_rim);
         }
-    } else if style_mode >= 1.5 && is_liquid_text {
+    } else if style_mode >= 1.5 && is_liquid_text && params.blur_radius >= 8.0 {
         // macOS Tahoe-inspired solid-translucent frosted glass numerals:
         // uniform luminous fill letting background hues bleed softly through,
         // with a whisper of directional sheen instead of a neon tube outline.
@@ -2265,6 +2265,44 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             + shoulder * (0.09 * pow(light_facing, 2.4) + 0.04 * pow(shadow_facing, 2.2));
         let rim_mult = clamp(effective_rim_boost, 0.7, 1.25);
         base_surface = mix(transmission, vec3<f32>(1.0), clamp(spec * rim_mult, 0.0, 0.62));
+    } else if style_mode >= 1.5 && is_liquid_text {
+        // Clear Crystal Liquid Glass numerals (params.blur_radius < 8.0):
+        // Pure transparent refracted wallpaper inside each digit, with sculpted
+        // Fresnel bevel highlights, directional specular catchlight, and adaptive
+        // dark optical meniscus over bright streaks (lightning/clouds/sun).
+        let grey = vec3<f32>(dot(col, vec3<f32>(0.2126, 0.7152, 0.0722)));
+        let clear_body = max(mix(grey, col, 1.14), vec3<f32>(0.0));
+        let bright_streak = smoothstep(0.38, 0.78, local_luma);
+        let dark_bg = 1.0 - bright_streak;
+
+        // Curved 3D bevel profile along the stroke perimeter
+        let bevel_lip = smoothstep(2.8, 0.0, depth) * top_flush;
+        let inner_shoulder = smoothstep(0.4, 2.2, depth) * (1.0 - smoothstep(2.2, 7.5, depth)) * top_flush;
+        let key_arc = pow(light_facing, 2.1);
+        let bounce_arc = pow(shadow_facing, 2.6);
+
+        // Crisp specular rim + lower-right internal bounce; attenuates cleanly on blazing highlights
+        let rim_amp = (0.28 + 0.66 * key_arc + 0.22 * bounce_arc) * bevel_lip * effective_rim_boost;
+        let shoulder_amp = (0.04 + 0.14 * key_arc + 0.05 * bounce_arc) * inner_shoulder * effective_rim_boost;
+        let crystal_spec = vec3<f32>(0.96, 0.98, 1.0) * (rim_amp + shoulder_amp) * (0.22 + 0.78 * dark_bg);
+
+        // Dark optical meniscus on bright wallpaper regions so digits stay crisp over lightning/sky
+        let meniscus = smoothstep(2.8, 0.0, depth) * (0.26 + 0.22 * pow(shadow_facing, 1.25)) * bright_streak * effective_rim_boost;
+        let edge_depth = smoothstep(0.0, 5.0, depth) * 0.08 * bright_streak;
+
+        // Subtle cool crystal body lift strictly on very dark backgrounds so digits never
+        // vanish into pitch black, while remaining ~100% pure transparent glass elsewhere.
+        let dark_factor = clamp((0.28 - local_luma) / 0.28, 0.0, 1.0);
+        let crystal_body_lift = vec3<f32>(0.024, 0.042, 0.068) * dark_factor * dark_bg * effective_rim_boost;
+
+        // Very subtle water caustic glint on pointer hover
+        let caustic = (water_edge_caustic * (0.28 + 0.40 * light_facing) + water_glint * 0.28) * top_flush * dark_bg;
+
+        base_surface = clamp(
+            clear_body + crystal_body_lift + crystal_spec + vec3<f32>(caustic) - vec3<f32>(meniscus + edge_depth),
+            vec3<f32>(0.0),
+            vec3<f32>(1.0),
+        );
     } else if style_mode >= 1.5 {
         // Pure physical borosilicate glass (ZERO color overlay, ZERO milky wash):
         // Over dark wallpapers, Fresnel specular reflections pop sharper along the curved
