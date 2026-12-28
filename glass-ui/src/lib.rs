@@ -311,11 +311,16 @@ impl GlassSlider {
     }
 
     pub fn contains(&self, px: f32, py: f32) -> bool {
-        let pad = 8.0;
-        px >= self.bounds[0] - pad
-            && px <= self.bounds[0] + self.bounds[2] + pad
-            && py >= self.bounds[1] - pad
-            && py <= self.bounds[1] + self.bounds[3] + pad
+        let [x, y, w, h] = self.bounds;
+        if !self.bounds.iter().all(|v| v.is_finite()) || w <= 0.0 || h <= 0.0 {
+            return false;
+        }
+        // The visible thumb is 1.6 * rail height and centered on the rail.
+        // Use its overhang in the same units as bounds (including normalized
+        // coordinates), not a fixed pixel pad applied to normalized input.
+        let pad_x = h * 0.8;
+        let pad_y = h * 0.3;
+        px >= x - pad_x && px <= x + w + pad_x && py >= y - pad_y && py <= y + h + pad_y
     }
 
     pub fn on_pointer_down(&mut self, px: f32, py: f32) -> bool {
@@ -340,7 +345,9 @@ impl GlassSlider {
 
     fn update_from_pointer(&mut self, px: f32) {
         let norm = (px - self.bounds[0]) / self.bounds[2];
-        self.value = norm.clamp(0.0, 1.0);
+        if norm.is_finite() {
+            self.value = norm.clamp(0.0, 1.0);
+        }
     }
 
     pub fn to_surfaces(&self) -> Vec<GlassSurface> {
@@ -1410,6 +1417,70 @@ mod tests {
 
         let surfaces = tg.to_surfaces();
         assert_eq!(surfaces.len(), 2); // Track + knob
+    }
+
+    #[test]
+    fn normalized_demo_button_does_not_capture_slider() {
+        let mut widget = GlassWidget::new();
+        widget.add_button(GlassButton::new(0.14, 0.22, 0.20, 0.10, "Play"));
+        widget.add_slider(GlassSlider::new(0.14, 0.62, 0.68, 0.04, 0.45));
+
+        widget.on_pointer_move(0.24, 0.27);
+        assert!(widget.on_pointer_down(0.24, 0.27));
+        assert!(!widget.sliders[0].is_dragging);
+        widget.on_pointer_move(0.30, 0.27);
+        assert_eq!(widget.on_pointer_up(0.30, 0.27), Some(0));
+        assert_eq!(widget.sliders[0].value, 0.45);
+    }
+
+    #[test]
+    fn normalized_slider_still_drags_and_clamps() {
+        let mut slider = GlassSlider::new(0.14, 0.62, 0.68, 0.04, 0.45);
+        // The thumb extends slightly beyond the rail.
+        assert!(slider.on_pointer_down(0.48, 0.61));
+        assert!(slider.is_dragging);
+        assert!((slider.value - 0.5).abs() < 0.001);
+        slider.on_pointer_move(1.0, 0.0);
+        assert_eq!(slider.value, 1.0);
+        slider.on_pointer_move(0.0, 1.0);
+        assert_eq!(slider.value, 0.0);
+        slider.on_pointer_up();
+        slider.on_pointer_move(0.48, 0.64);
+        assert_eq!(slider.value, 0.0);
+    }
+
+    #[test]
+    fn normalized_slider_blank_space_is_not_handled() {
+        let mut widget = GlassWidget::new();
+        widget.add_slider(GlassSlider::new(0.14, 0.62, 0.68, 0.04, 0.45));
+        assert!(!widget.on_pointer_down(0.95, 0.95));
+        assert!(!widget.sliders[0].is_dragging);
+        assert_eq!(widget.sliders[0].value, 0.45);
+    }
+
+    #[test]
+    fn pixel_slider_thumb_remains_clickable() {
+        let mut slider = GlassSlider::new(100.0, 100.0, 200.0, 20.0, 0.25);
+        assert!(slider.on_pointer_down(150.0, 95.0));
+        assert!((slider.value - 0.25).abs() < 0.001);
+        slider.on_pointer_up();
+        assert!(!slider.on_pointer_down(150.0, 70.0));
+    }
+
+    #[test]
+    fn collapsed_slider_cannot_start_invalid_drag() {
+        let mut slider = GlassSlider::new(0.5, 0.5, 0.0, 0.04, 0.25);
+        assert!(!slider.on_pointer_down(0.5, 0.5));
+        assert!(!slider.is_dragging);
+        assert_eq!(slider.value, 0.25);
+    }
+
+    #[test]
+    fn invalid_pointer_during_drag_preserves_value() {
+        let mut slider = GlassSlider::new(0.0, 0.0, 1.0, 0.04, 0.25);
+        assert!(slider.on_pointer_down(0.25, 0.02));
+        slider.on_pointer_move(f32::NAN, 0.02);
+        assert_eq!(slider.value, 0.25);
     }
 
     #[test]
