@@ -202,7 +202,8 @@ fn rr_normal_fd(p: vec2<f32>, b: vec2<f32>, r: f32) -> vec2<f32> {
 }
 
 fn rr_normal_fd_notched(p: vec2<f32>, b: vec2<f32>, r_bottom: f32, r_fillet: f32) -> vec2<f32> {
-    let e = 0.5;
+    // Wider epsilon smooths the tangent join where concave top fillet wings meet vertical walls.
+    let e = 2.0;
     let dx = rr_sdf_notched(p + vec2<f32>(e, 0.0), b, r_bottom, r_fillet) - rr_sdf_notched(p - vec2<f32>(e, 0.0), b, r_bottom, r_fillet);
     let dy = rr_sdf_notched(p + vec2<f32>(0.0, e), b, r_bottom, r_fillet) - rr_sdf_notched(p - vec2<f32>(0.0, e), b, r_bottom, r_fillet);
     return normalize(vec2<f32>(dx, dy) + vec2<f32>(1e-6, 1e-6));
@@ -1866,7 +1867,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // display bezel so flat screen edges and fillet wing tips show no hard seam.
     let bezel_dist = eval_px.y + half_size.y;
     let flat_fade = smoothstep(1.5, 14.0, bezel_dist) * (1.0 - smoothstep(0.55, 0.94, max(-eval_grad.y, 0.0)));
-    let curved_fade = smoothstep(0.5, 4.0, bezel_dist) * (1.0 - smoothstep(0.84, 0.98, max(-eval_grad.y, 0.0)));
+    let curved_fade = smoothstep(2.0, 14.0, bezel_dist) * (1.0 - smoothstep(0.76, 0.96, max(-eval_grad.y, 0.0)));
     let top_flush = select(
         1.0,
         select(flat_fade, curved_fade, is_curved),
@@ -2245,21 +2246,26 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // Only the lit curve and subtle opposite bounce catch light — zero chalky outline on dark sides.
         let corner = clamp(2.0 * abs(eff_grad.x * eff_grad.y), 0.0, 1.0);
         let reflection = 0.06 + 0.68 * key_lobe + 0.30 * bounce_lobe + 0.14 * corner;
-        // Polished curved Fresnel lip — gleams on key & bounce arcs without a wireframe outline.
-        let dark_clarity = mix(0.92, 1.0, bright);
-        let crest = lip_entry * (1.0 - smoothstep(0.50, 2.55, depth)) * 0.32;
+        // Polished curved Fresnel lip — gleams softly on key & bounce arcs without a wireframe outline.
+        let nested_scale = select(1.0, 0.58, is_nested_well);
+        let dark_clarity = mix(0.92, 1.0, bright) * nested_scale;
+        let crest = lip_entry * (1.0 - smoothstep(0.50, 2.55, depth)) * 0.28;
         let crest_rgb = vec3<f32>(
-            lip_entry * (1.0 - smoothstep(0.50, 2.80, depth)) * 0.32,
+            lip_entry * (1.0 - smoothstep(0.50, 2.80, depth)) * 0.28,
             crest,
-            lip_entry * (1.0 - smoothstep(0.50, 2.30, depth)) * 0.32,
+            lip_entry * (1.0 - smoothstep(0.50, 2.30, depth)) * 0.28,
         );
         // Subtle inner meniscus shoulder along the curved bevel (zero milky interior haze).
-        let shoulder = lip_entry * (1.0 - smoothstep(0.8, 7.5, depth)) * 0.052 * (0.22 + 0.78 * key_lobe + 0.32 * bounce_lobe);
-        // True Total Internal Reflection (TIR) meniscus trough immediately inside the bright lip:
-        // stays bright on the overhead-lit upper arc, deepens on shaded curves (macOS 26 Dock feel).
+        let shoulder = lip_entry * (1.0 - smoothstep(0.8, 7.5, depth)) * 0.045 * (0.22 + 0.78 * key_lobe + 0.32 * bounce_lobe);
+        // Delicate TIR meniscus trough immediately inside the bright lip (quiet on bright skies & nested wells
+        // so edges never read as cheap dark+white double sticker outlines).
         let pale = smoothstep(0.50, 0.90, luma);
         let tir_groove = smoothstep(1.6, 2.8, depth) * (1.0 - smoothstep(2.8, 6.0, depth));
-        let shade = tir_groove * (0.025 + 0.145 * shadow_facing + 0.045 * pale) * top_flush;
+        let shade = select(
+            tir_groove * (0.008 + 0.048 * shadow_facing + 0.015 * pale) * top_flush,
+            0.0,
+            is_nested_well,
+        );
         // Subtle backdrop-hued internal light guide along the curved bezel.
         let rim_zone = pow(u, 2.2) * top_flush;
         let internal_guide = col * (0.09 * rim_zone * (0.25 + 0.75 * bounce_lobe + 0.45 * key_lobe));
