@@ -2150,10 +2150,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 let edge_blend = smoothstep(0.0, 0.18, t);
                 col = mix(sharp_col, quiet, clamp(0.88 * edge_blend, 0.0, 0.88));
             } else if is_nested_well {
-                // Nested liquid glass buttons match the parent card's low-radius optical softening
-                // (never heavy frost mush, never sharp twig cutouts) with proportional lens lift.
-                let bokeh = sample_soft_bokeh(uv + off_uv, 4.5);
-                col = bokeh * 1.12;
+                // Fast 4-tap hardware-bilinear diagonal bokeh (averages 4x4=16 texels via GPU filtering)
+                // matching the parent card's r=4.5 softening at 1/4 the bandwidth on iGPUs (UHD 620).
+                let e = vec2<f32>(0.001);
+                let base_uv = uv + off_uv;
+                let d = vec2<f32>(2.4) / params.surface_size;
+                let b0 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>(-d.x, -d.y), e, 1.0 - e), 0.0).rgb;
+                let b1 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>( d.x, -d.y), e, 1.0 - e), 0.0).rgb;
+                let b2 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>(-d.x,  d.y), e, 1.0 - e), 0.0).rgb;
+                let b3 = textureSampleLevel(background_texture, background_sampler, clamp(base_uv + vec2<f32>( d.x,  d.y), e, 1.0 - e), 0.0).rgb;
+                col = (b0 + b1 + b2 + b3) * 0.25 * 1.12;
             } else if sheet > 0.01 && !is_bottom_dock {
                 let bokeh = sample_soft_bokeh(uv + off_uv, 4.5);
                 let edge_blend = smoothstep(0.0, 0.16, t);
