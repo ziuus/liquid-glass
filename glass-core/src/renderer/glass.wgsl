@@ -2532,7 +2532,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Composite dynamic interactive UI vector overlay (premultiplied sRGB -> premultiplied linear)
     // Pure crisp ink: zero artificial white edge_sheen painted on top of dark text or pills.
-    let overlay = sample_overlay_linear(uv);
+    var overlay = sample_overlay_linear(uv);
+    if params.padding == 27.0 && params.tint.x < 0.0 {
+        overlay *= clamp(-params.tint.x, 0.0, 1.0);
+    }
     fin = fin * (1.0 - overlay.a) + overlay.rgb;
 
     var fin_a = 1.0;
