@@ -1890,21 +1890,21 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         if sdf < shadow_radius && top_flush > 0.01 {
             let light_vec_2d = normalize(vec2<f32>(-0.45, -0.65));
             let shadow_facing = max(dot(grad_2d, -light_vec_2d), 0.0);
-            let shadow_norm = clamp(sdf / shadow_radius, 0.0, 1.0);
-            // Velvety continuous falloff (zero clipped dirty dark halo around edges)
-            let inv = 1.0 - shadow_norm;
-            let falloff = inv * inv * pow(inv, 0.6);
-            let dir_weight = 0.28 + 0.72 * pow(shadow_facing, 1.35);
-            let approx_alpha = falloff * 0.17 * dir_weight * top_flush;
-            if approx_alpha > 0.003 {
+            let ambient_norm = clamp(sdf / shadow_radius, 0.0, 1.0);
+            let ambient_falloff = pow(1.0 - ambient_norm, 3.0);
+            let contact_norm = clamp(sdf / 4.5, 0.0, 1.0);
+            let contact_falloff = pow(1.0 - contact_norm, 2.2);
+            let ambient_w = 0.28 + 0.72 * pow(shadow_facing, 1.35);
+            let contact_w = 0.42 + 0.58 * pow(shadow_facing, 1.15);
+            let raw_shadow = (ambient_falloff * 0.11 * ambient_w + contact_falloff * 0.21 * contact_w) * top_flush;
+            if raw_shadow > 0.003 {
                 let under_rgb = textureSampleLevel(background_texture, background_sampler, uv, 0.0).rgb;
                 let under = dot(under_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-                let shadow_strength = mix(0.14, 0.17, is_light) * mix(0.25, 1.0, smoothstep(0.02, 0.30, under));
-                let shadow_alpha = falloff * shadow_strength * dir_weight * top_flush;
+                let shadow_strength = mix(0.95, 1.15, is_light) * mix(0.38, 1.0, smoothstep(0.02, 0.30, under));
+                let shadow_alpha = clamp(raw_shadow * shadow_strength, 0.0, 0.36);
                 if shadow_alpha > 0.002 {
-                    // Slope contact shadow toward a deepened version of the underlying wallpaper color
-                    // instead of flat neutral black so shadows integrate naturally with warm/cool scenes.
-                    let shadow_tint = under_rgb * 0.24;
+                    // Deep chromatic shadow sloped toward the underlying wallpaper hue
+                    let shadow_tint = under_rgb * 0.08;
                     return vec4<f32>(shadow_tint * shadow_alpha, shadow_alpha);
                 }
             }
@@ -2322,7 +2322,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
         let bright = smoothstep(0.08, 0.82, luma);
         // Feathered bevel entry (eliminates harsh 1px white wireframe sticker outline)
-        let lip_entry = smoothstep(0.0, 1.15, depth);
+        let lip_entry = smoothstep(0.0, 1.45, depth);
         let key_lobe = pow(light_facing, 2.2);
         let bounce_lobe = pow(shadow_facing, 2.8);
         let corner = clamp(2.0 * abs(eff_grad.x * eff_grad.y), 0.0, 1.0);
@@ -2331,11 +2331,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // Polished curved Fresnel lip — rolls softly across the bevel, quiet on nested wells.
         let nested_scale = select(1.0, 0.38, is_nested_well);
         let dark_clarity = mix(0.92, 1.0, bright) * nested_scale;
-        let crest = lip_entry * (1.0 - smoothstep(0.70, 3.60, depth)) * 0.20;
+        let crest = lip_entry * (1.0 - smoothstep(0.85, 4.80, depth)) * 0.155;
         let crest_rgb = vec3<f32>(
-            lip_entry * (1.0 - smoothstep(0.70, 3.90, depth)) * 0.20,
+            lip_entry * (1.0 - smoothstep(0.85, 5.10, depth)) * 0.155,
             crest,
-            lip_entry * (1.0 - smoothstep(0.70, 3.30, depth)) * 0.20,
+            lip_entry * (1.0 - smoothstep(0.85, 4.50, depth)) * 0.155,
         );
         // Subtle inner meniscus shoulder along the curved bevel (zero milky interior haze).
         let shoulder = lip_entry * (1.0 - smoothstep(1.0, 8.5, depth)) * 0.042 * (0.20 + 0.80 * key_lobe + 0.24 * bounce_lobe);
