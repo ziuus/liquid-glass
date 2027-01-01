@@ -2,11 +2,11 @@
 
 # 🌊 Liquid Glass
 
-### Cross-Platform Physical Optical Lensing & Glassmorphism UI Engine (Linux · Windows)
+### GPU Glassmorphism & Interactive UI Engine (Rust · WGPU)
 
 > **Atlantis Shells**: [Linux / Wayland (`atlantis`)](https://github.com/ziuus/atlantis) · [Windows (`atlantis-win`)](https://github.com/ziuus/atlantis-win)
 
-[![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange?style=flat-square&logo=rust)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/Rust-current%20stable-orange?style=flat-square&logo=rust)](https://www.rust-lang.org)
 [![Crates.io](https://img.shields.io/crates/v/glass-core?style=flat-square&color=fc8d62)](https://crates.io/crates/glass-core)
 [![CI](https://img.shields.io/github/actions/workflow/status/ziuus/liquid-glass/ci-release.yml?style=flat-square&label=CI)](https://github.com/ziuus/liquid-glass/actions)
 [![AUR version](https://img.shields.io/aur/version/liquid-glass-git?color=1793d1&logo=arch-linux&logoColor=white&style=flat-square)](https://aur.archlinux.org/packages/liquid-glass-git)
@@ -20,7 +20,7 @@
 
 <img src="docs/screenshots/showcase-video.gif" alt="Liquid Glass Interactive Desktop Showcase" width="100%" />
 
-*Physical plano-convex Snell refraction, Cauchy chromatic dispersion (RGB edge separation), directional 7px contact shadows, and tactile spring kinetics running natively on Wayland.*
+*Existing visual showcase of the glass effects and desktop integration. It is not a measured result for the current source checkout or a guarantee of native compositor compatibility.*
 
 <br />
 
@@ -39,20 +39,20 @@
 
 ## 🌟 Why Liquid Glass?
 
-Most "glassmorphism" effects in modern web and desktop apps are superficial: they simply stack a flat 2D box-blur over a dimmed background. 
+A common approach to glass-style interfaces is a uniform blur over a dimmed background.
 
-**Real optical glass interacts dynamically with light and geometry.** Liquid Glass models real physical optics directly in custom WGSL shaders:
+**Liquid Glass goes beyond a uniform blur** with WGSL approximations of geometric refraction, spectral dispersion and lighting over a supplied background texture. These are rendering techniques, not a measured optical or compositor simulation:
 
-| Optical Property | Standard Glassmorphism | Liquid Glass Engine |
+| Rendering technique | Simple blur-and-border approach | Liquid Glass Engine |
 | :--- | :--- | :--- |
-| **Refraction** | ❌ None (Flat blur) | ✅ **Snell's Law ray-bending** through plano-convex lens domes |
-| **Dispersion** | ❌ None | ✅ **Cauchy chromatic aberration** (RGB wavelength splitting at bevels) |
-| **Fresnel Response** | ❌ Constant opacity | ✅ **Schlick's approximation** (grazing angles gleam with total internal reflection) |
-| **Meniscus Edges** | ❌ Simple border stroke | ✅ **Directional sunlight highlights** + zero artificial cartoon strokes |
-| **Contact Shadows** | ❌ Heavy black smudge | ✅ **Directional 7px contact shadows** with cubic smoothstep wallpaper blending |
-| **Curvature & Kinks** | ⚠️ Faceted slope jumps | ✅ **Zero-slope $C^1$ profile** eliminating boundary kinks |
-| **Idle Overhead** | ⚠️ Constant redraws / CPU burn | ✅ **0.0% CPU Idle** via event-driven kernel `epoll_wait` |
-| **Fragment Cost** | ⚠️ Fullscreen canvas redraws | ✅ **Tight bounded quads** — zero background overdraw |
+| **Refraction** | Flat blur | Background-texture UV distortion inspired by lens refraction |
+| **Dispersion** | No spectral separation | Multi-tap spectral sampling along the refractive bevel |
+| **Rim lighting** | Constant opacity or flat border | Directional/specular edge response controlled by material parameters |
+| **Meniscus Edges** | Simple border stroke | Directional highlights and edge shading |
+| **Contact Shadows** | Uniform drop shadow | Directional, distance-field-based contact shadows |
+| **Curvature** | Fixed outline | Procedural distance fields and smooth lens/bevel profiles |
+| **Idle behavior** | Depends on application | Host-driven frame scheduling; idle CPU must be measured on the target |
+| **Fragment work** | Often fullscreen effects | Bounded per-surface quads; overlapping surfaces may require multiple passes and texture copies |
 
 <br />
 
@@ -62,18 +62,21 @@ The workspace is organized into modular, purpose-built crates:
 
 ```
 liquid-glass/
-├── glass-core/        # Headless optical engine: Snell refraction, Cauchy dispersion, WGPU pipelines, RK4 physics
-│   ├── renderer/      # Bounded quad pipeline, dynamic uniform offsets, glass.wgsl shaders
-│   ├── material/      # Physical material profiles (LiquidGlass, Frosted, Acrylic, Obsidian)
-│   ├── animation/     # Sub-stepped Runge-Kutta 4 (RK4) spring kinetics
-│   └── geometry/      # Procedural SDF shapes (Capsule, RoundedRect, Notched docked island)
-├── glass-platform/    # Wayland/X11 layer-shell protocols, awww/swww inotify wallpaper sync, luminance detection
+├── glass-core/        # Materials, animation, geometry and WGPU rendering
+│   ├── src/renderer/  # Bounded quad pipeline, dynamic uniforms, glass.wgsl
+│   ├── src/material/  # Material profiles and parameters
+│   ├── src/animation/ # Semi-implicit Euler springs and transitions
+│   └── src/geometry/  # Shape, GlassSurface and overlap grouping
+├── glass-platform/    # Wallpaper utilities and platform capability hints
 ├── glass-ui/          # Declarative retained-mode UI widgets (GlassCard, GlassButton, GlassToggle, GlassSlider)
-└── examples/
-    ├── simple-window/ # Cross-platform desktop window playground (winit + wgpu)
-    ├── simple-demo/   # Headless material presets and spring physics demo
-    └── sdl-widget/    # SDL2 embedded widget integration example
+├── examples/
+│   ├── simple-window/ # Native window playground (winit + wgpu)
+│   ├── simple-demo/   # Terminal material presets and spring demo
+│   └── sdl-widget/    # SDL2 canvas simulation
+└── benchmarks/bench-surfaces/ # Native window surface benchmark
 ```
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the source-backed rendering dataflow, platform limitations and verification checkpoint.
 
 <br />
 
@@ -112,7 +115,7 @@ widget.add_button(GlassButton::new(0.20, 0.30, 0.25, 0.12, "Play"));
 widget.add_toggle(GlassToggle::new(0.55, 0.30, 0.15, 0.08, true));
 widget.add_slider(GlassSlider::new(0.20, 0.50, 0.60, 0.05, 0.45));
 
-// 3. Event Loop Interaction & Single-Pass Render
+// 3. Event Loop Interaction & Host-Driven Rendering
 widget.on_pointer_move(cursor_x, cursor_y);
 widget.update(delta_time);
 
@@ -134,11 +137,11 @@ cargo run --locked -p simple-demo
 
 The terminal demo doesn't open a window or create a GPU device.
 
-### 1. Cross-Platform Desktop Window (`winit`)
-Cross-platform desktop playground running on standard WGPU (Linux, macOS, Windows):
+### 1. Native WGPU Window (`winit`)
+Interactive WGPU playground. Requires a working display session and suitable GPU/driver; runtime compatibility across platforms must be verified:
 
 ```bash
-cargo run --release -p simple-window
+cargo run --locked --release -p simple-window
 ```
 
 ### 2. Headless Materials & Animation Demo
@@ -148,12 +151,21 @@ Demonstrates material presets and spring transitions in the terminal without a c
 cargo run --locked -p simple-demo
 ```
 
-### 3. Embedded SDL2 Widget
-Demonstrates embedding the liquid glass pipeline inside an existing SDL2 application:
+### 3. SDL2 Canvas Demo
+Demonstrates the material/animation API with a native SDL2 canvas and simulated glass appearance. It does not run the WGSL optical renderer. SDL2 and a display session are required:
 
 ```bash
-cargo run --release -p sdl-widget
+cargo run --locked --release -p sdl-widget
 ```
+
+### 4. Surface Benchmark
+
+```bash
+cargo run --locked --release -p bench-surfaces
+```
+
+The benchmark requires a compatible native display/GPU and reports sampled redraw rate and derived mean frame time for increasing surface counts. It is not a compositor presentation-time or GPU-only latency measurement. The verified source CI includes workspace checks/tests and the terminal quickstart; it does not establish interactive GPU/compositor performance. No measured idle CPU, FPS, frame-time percentile or memory figure is claimed here. See [the architecture verification and benchmark notes](ARCHITECTURE.md#6-build-and-verification) before reporting a result.
+
 
 <br />
 
@@ -166,20 +178,20 @@ cargo run --release -p sdl-widget
 
 ## 🔬 Under the Hood
 
-### 1. Plano-Convex Lens Refraction & Dispersion
-Surface normals $N$ are computed procedurally in screen-space from heightfield gradients:
+### 1. Lens-Inspired Refraction & Dispersion
+The shader uses procedural shape/gradient calculations and background-texture sampling to approximate refractive edges:
 
 $$N = \text{normalize}\begin{pmatrix} -\nabla h_x \\ -\nabla h_y \\ 1 \end{pmatrix}$$
 
-Refraction rays bend the background texture coordinates across separate color wavelengths (red, green, blue) according to Cauchy's dispersion formula:
+Spectral sampling offsets the background texture across the bevel. The equations are conceptual illustrations, not a calibrated optical model:
 
 $$\vec{uv}_{\text{color}} = \vec{uv} + (N_{xy} \cdot \eta_{\text{base}}) \pm \vec{\Delta}_{\text{dispersion}}$$
 
-### 2. Zero-Overdraw Bounded Quads
-Rather than blitting full-screen post-processing passes over the desktop, `GlassRenderer` rasterizes **tight clipped bounding quads** fitted to each individual glass surface with dynamic uniform buffer offsets (`has_dynamic_offset: true`). Fragment shaders execute exclusively inside the bounding footprint of the glass lens.
+### 2. Bounded Quads and Layered Compositing
+`GlassRenderer` draws bounded quads with aligned dynamic uniform offsets. Non-overlapping surfaces share a layer pass; overlap can produce additional passes and background texture copies. This reduces unnecessary fragment work by design but is not a universal single-pass, zero-overdraw guarantee.
 
-### 3. Sub-Stepped Spring Physics
-Buttons and sliders use Runge-Kutta 4 (RK4) integration with configurable damping and stiffness presets (`snappy`, `smooth`, `bouncy`), delivering tactile compression and fluid recovery upon click or release.
+### 3. Spring Physics
+The current `Spring::update` implementation uses semi-implicit Euler integration with clamped frame deltas and configurable damping/stiffness presets (`snappy`, `smooth`, `bouncy`). The host controls input, frame scheduling and presentation.
 
 <br />
 
