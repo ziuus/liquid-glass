@@ -71,7 +71,7 @@ liquid-glass/
 ├── glass-ui/          # Declarative retained-mode UI widgets (GlassCard, GlassButton, GlassToggle, GlassSlider)
 └── examples/
     ├── simple-window/ # Cross-platform desktop window playground (winit + wgpu)
-    ├── simple-demo/   # Refraction & physical optical parameter showcase
+    ├── simple-demo/   # Headless material presets and spring physics demo
     └── sdl-widget/    # SDL2 embedded widget integration example
 ```
 
@@ -124,6 +124,16 @@ renderer.render(&surfaces)?;
 
 ## 🚀 Running Examples
 
+Clone the workspace and run the terminal demo first. Use a current stable Rust toolchain.
+
+```bash
+git clone https://github.com/ziuus/liquid-glass.git
+cd liquid-glass
+cargo run --locked -p simple-demo
+```
+
+The terminal demo doesn't open a window or create a GPU device.
+
 ### 1. Cross-Platform Desktop Window (`winit`)
 Cross-platform desktop playground running on standard WGPU (Linux, macOS, Windows):
 
@@ -131,11 +141,11 @@ Cross-platform desktop playground running on standard WGPU (Linux, macOS, Window
 cargo run --release -p simple-window
 ```
 
-### 2. Refraction & Optical Showcase
-Demonstrates Snell's law refraction, Cauchy chromatic dispersion, and lens curvature parameters:
+### 2. Headless Materials & Animation Demo
+Demonstrates material presets and spring transitions in the terminal without a compositor or rendering window:
 
 ```bash
-cargo run --release -p simple-demo
+cargo run --locked -p simple-demo
 ```
 
 ### 3. Embedded SDL2 Widget

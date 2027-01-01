@@ -10,7 +10,7 @@ Physical optical lensing and glassmorphism UI engine for Linux & Wayland in Rust
 - **Format check**: `cargo fmt --all -- --check`
 - **Format fix**: `cargo fmt --all`
 - **Run cross-platform demo**: `cargo run --release -p simple-window`
-- **Run refraction showcase**: `cargo run --release -p simple-demo`
+- **Run headless materials and animation demo**: `cargo run --locked -p simple-demo`
 - **Run SDL2 widget demo**: `cargo run --release -p sdl-widget`
 
 ## Workspace Structure
@@ -23,7 +23,7 @@ liquid-glass/
 ├── glass-platform/    # Wayland/X11 compositor capability detection and adapters
 ├── examples/
 │   ├── simple-window/ # Cross-platform winit window demo
-│   ├── simple-demo/   # Optical refraction and material showcase
+│   ├── simple-demo/   # Headless materials and animation demo
 │   └── sdl-widget/    # SDL2 embedded widget example
 ├── benchmarks/        # bench-surfaces multi-quad benchmark
 └── docs/              # Architectural docs, research, and visual assets
